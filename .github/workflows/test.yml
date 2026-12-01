@@ -43,9 +43,9 @@ jobs:
           # Last two released minors — kept in sync manually; bump the older
           # one forward as BoxLang releases new minors, so this always covers
           # "previous stable" + "current stable".
-          - tag: cli-1.16.0
+          - tag: cli-1.18.0
             allow-failure: false
-          - tag: cli-1.17.0
+          - tag: cli-1.19.0
             allow-failure: false
           # Floating tag: an early-warning canary for whatever BoxLang ships
           # next. Allowed to fail — it flags a coming break without blocking
