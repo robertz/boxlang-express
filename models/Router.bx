@@ -148,6 +148,10 @@ class {
 		var cachedSegments = javacast( "null", "" )
 
 		next = function( err ) {
+			if ( !isNull( err ) && !( req.timedOut ?: false ) ) {
+				LifecycleEvents::error( err, req )
+			}
+
 			if ( res.isSent() ) {
 				// Nothing can be sent any more, so error handlers are skipped,
 				// but the error itself must not vanish.
@@ -241,7 +245,12 @@ class {
 				}
 
 				if ( layer.isRouter ) {
-					layer.router.dispatch( req, res, scopedNext )
+					var savedMountPattern = req._mountPattern ?: ""
+					req._mountPattern = _joinPattern( savedMountPattern, layer.pattern.path )
+					layer.router.dispatch( req, res, function( innerErr ) {
+						req._mountPattern = savedMountPattern
+						isNull( innerErr ) ? scopedNext() : scopedNext( innerErr )
+					} )
 				} else {
 					try {
 						if ( isErrorLayer ) {
@@ -257,6 +266,8 @@ class {
 				}
 				return
 			}
+
+			req.routePattern = _joinPattern( req._mountPattern ?: "", layer.pattern.path )
 
 			var pendingParams = []
 			for ( var paramName in matchResult.params ) {
@@ -454,7 +465,14 @@ class {
 				segments.append( { type: "literal", value: raw } )
 			}
 		}
-		return { segments: segments, paramNames: paramNames }
+		return { segments: segments, paramNames: paramNames, path: "/" & rawSegments.toList( "/" ) }
+	}
+
+	private function _joinPattern( base, path ) {
+		if ( path == "/" ) {
+			return len( base ) ? base : "/"
+		}
+		return ( base == "/" ? "" : base ) & path
 	}
 
 	/**

@@ -126,6 +126,7 @@ Operations:
 
 - [Testing without a server](docs/testing.md) — `app.inject()`
 - [Observability](docs/observability.md) — request IDs, `app.metrics()`, access log
+- [Lifecycle events](docs/lifecycle-events.md) — `onExpressRequestStart`, `onExpressRequestEnd`, `onExpressError`
 - [Health checks and graceful shutdown](docs/health-and-shutdown.md)
 - [Auto-restart on file change](docs/auto-restart.md)
 
@@ -134,6 +135,38 @@ Project:
 - [BoxLang gotchas worth knowing](docs/gotchas.md)
 - [Hacking on BoxExpress itself](docs/development.md) — running the example and the tests
 - [Changelog](CHANGELOG.md)
+
+## Lifecycle events
+
+BoxExpress announces three BoxLang interception points per request, for
+logging, metrics or auditing. Nothing is announced, and nothing is built,
+while nobody listens.
+
+| Point | When | Data |
+|---|---|---|
+| `onExpressRequestStart` | before any middleware or route | `{ req, method, path, startedAt }` |
+| `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route }` |
+| `onExpressRequestEnd` | after the response is sent, once per request | `{ method, path, route, status, durationMs }` |
+
+`route` is the matched pattern (`GET /feeds/:id`), or `<unmatched>`.
+
+```js
+boxRegisterInterceptor( ( data ) => {
+	println( "#data.route# #data.status# #data.durationMs#ms" )
+}, "onExpressRequestEnd" )
+
+boxRegisterInterceptor( ( data ) => {
+	println( "#data.route# failed: #data.exception.message#" )
+}, "onExpressError" )
+
+app = boxExpress()
+app.get( "/feeds/:id", ( req, res ) => res.json( { id: req.params.id } ) )
+app.listen( 3000 )
+```
+
+Listeners run on the request thread, so keep them fast and hand slow work
+to a thread of their own. One that throws is logged and never changes the
+response. Details: [Lifecycle events](docs/lifecycle-events.md).
 
 ## Scope (v1)
 

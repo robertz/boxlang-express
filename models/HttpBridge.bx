@@ -63,6 +63,8 @@ class {
 			return
 		}
 
+		LifecycleEvents::requestStart( req )
+
 		try {
 			req._bindTimeout( variables.watchdog, res )
 			var requestTimeoutMs = variables.settings[ "requestTimeoutMs" ] ?: 0
@@ -79,6 +81,7 @@ class {
 				_sendTimeout( req, res, requestId )
 				return
 			}
+			LifecycleEvents::error( e, req )
 			println( variables.color.gray( "[#dateTimeFormat( now(), 'yyyy-MM-dd HH:mm:ss' )#]" ) & _idTag( requestId ) & " " & variables.color.red( "Unhandled error dispatching #req.method# #_logSafe( req.path )#: #e.message#" ) )
 			if ( !res.isSent() ) {
 				try {
@@ -102,6 +105,7 @@ class {
 			if ( !isSimpleValue( variables.metrics ) ) {
 				variables.metrics.recordRequest( res.getStatusCode(), createObject( "java", "java.lang.System" ).nanoTime() - startedNs )
 			}
+			LifecycleEvents::requestEnd( req, res, startedNs )
 		}
 	}
 

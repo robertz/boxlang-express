@@ -1,0 +1,307 @@
+/**
+ * The onExpressRequestStart / onExpressRequestEnd / onExpressError
+ * interception points. BoxLang has no working way to take a closure
+ * listener back out of the global pool, so the listeners here are
+ * registered once and only record while this spec switches them on.
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function beforeAll() {
+		variables.events = createObject( "java", "java.util.concurrent.CopyOnWriteArrayList" ).init()
+		variables.recording = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( true )
+		variables.throwing = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( false )
+		_listen( "onExpressRequestStart", variables.events, variables.recording, variables.throwing )
+		_listen( "onExpressRequestEnd", variables.events, variables.recording, variables.throwing )
+		_listen( "onExpressError", variables.events, variables.recording, variables.throwing )
+
+		variables.testPort = 4970
+		variables.client = new "../helpers/HttpClient"()
+		variables.liveApp = _app()
+		variables.liveApp.listen( port = variables.testPort, options = { block: false } )
+	}
+
+	function afterAll() {
+		variables.recording.set( false )
+		variables.throwing.set( false )
+		variables.liveApp.close()
+	}
+
+	private function _listen( point, events, recording, throwing ) {
+		boxRegisterInterceptor( ( data ) => {
+			if ( recording.get() ) {
+				events.add( { point: point, data: data } )
+			}
+			if ( throwing.get() ) {
+				throw( message = "listener blew up in #point#" )
+			}
+		}, point )
+	}
+
+	private function _app() {
+		var app = new "../../models/BoxExpress"()
+		app.set( "log", false )
+		app.get( "/feeds/:id", ( req, res ) => res.json( { id: req.params.id } ) )
+		app.get( "/boom", ( req, res ) => { throw( message = "handler blew up", type = "Spec.Boom" ) } )
+
+		var api = new "../../models/Router"()
+		api.get( "/items/:itemId", ( req, res ) => res.send( "item" ) )
+		api.get( "/", ( req, res ) => res.send( "index" ) )
+		app.use( "/api/v:version", api )
+		return app
+	}
+
+	private function _of( point ) {
+		var found = []
+		for ( var entry in variables.events ) {
+			if ( entry.point == point ) {
+				found.append( entry.data )
+			}
+		}
+		return found
+	}
+
+	private function _points() {
+		var names = []
+		for ( var entry in variables.events ) {
+			names.append( entry.point )
+		}
+		return names
+	}
+
+	private function _waitFor( point ) {
+		for ( var i = 1; i <= 100 && _of( point ).len() == 0; i++ ) {
+			sleep( 20 )
+		}
+	}
+
+	private function _fakeReq( method, path ) {
+		return { method: method, path: path, params: {}, query: {}, body: {} }
+	}
+
+	private function _fakeRes() {
+		var sent = false
+		var fakeRes = {}
+		fakeRes.isSent = function() { return sent }
+		fakeRes.status = function( code ) { return fakeRes }
+		fakeRes.send = function( data ) { sent = true; return fakeRes }
+		fakeRes.json = function( data ) { sent = true; return fakeRes }
+		return fakeRes
+	}
+
+	function run() {
+
+		describe( "Lifecycle events", function() {
+
+			beforeEach( function() {
+				variables.events.clear()
+				variables.throwing.set( false )
+			} )
+
+			describe( "the matched route pattern (Router)", function() {
+
+				it( "puts the pattern, not the path, on req.routePattern", function() {
+					var router = new "../../models/Router"()
+					var req = _fakeReq( "GET", "/feeds/42" )
+					router.get( "/feeds/:id", ( req, res ) => res.send( "ok" ) )
+					router.dispatch( req, _fakeRes() )
+					expect( req.routePattern ).toBe( "/feeds/:id" )
+				} )
+
+				it( "prefixes the mount pattern of every router on the way down", function() {
+					var router = new "../../models/Router"()
+					var api = new "../../models/Router"()
+					var items = new "../../models/Router"()
+					items.get( "/:itemId", ( req, res ) => res.send( "ok" ) )
+					items.get( "/", ( req, res ) => res.send( "ok" ) )
+					api.use( "/items", items )
+					router.use( "/api/v:version", api )
+
+					var req = _fakeReq( "GET", "/api/v2/items/9" )
+					router.dispatch( req, _fakeRes() )
+					var indexReq = _fakeReq( "GET", "/api/v2/items" )
+					router.dispatch( indexReq, _fakeRes() )
+
+					expect( req.routePattern ).toBe( "/api/v:version/items/:itemId" )
+					expect( indexReq.routePattern ).toBe( "/api/v:version/items" )
+				} )
+
+				it( "leaves it unset when only middleware ran", function() {
+					var router = new "../../models/Router"()
+					var req = _fakeReq( "GET", "/nothing" )
+					router.use( ( req, res, next ) => next() )
+					router.dispatch( req, _fakeRes() )
+					expect( structKeyExists( req, "routePattern" ) ).toBeFalse()
+				} )
+
+				it( "announces onExpressError once for an error that crosses a mounted router", function() {
+					var router = new "../../models/Router"()
+					var api = new "../../models/Router"()
+					api.get( "/boom/:id", ( req, res ) => { throw( message = "nested blew up" ) } )
+					router.use( "/api", api )
+					router.use( ( err, req, res, next ) => next( err ) )
+
+					router.dispatch( _fakeReq( "GET", "/api/boom/7" ), _fakeRes() )
+
+					var errors = _of( "onExpressError" )
+					expect( errors.len() ).toBe( 1 )
+					expect( errors[ 1 ].route ).toBe( "GET /api/boom/:id" )
+					expect( errors[ 1 ].exception.message ).toBe( "nested blew up" )
+				} )
+
+			} )
+
+			describe( "through app.inject()", function() {
+
+				it( "fires start then end, once each, with the documented keys", function() {
+					var res = _app().inject( "/feeds/42?x=1" )
+					var starts = _of( "onExpressRequestStart" )
+					var ends = _of( "onExpressRequestEnd" )
+
+					expect( res.statusCode ).toBe( 200 )
+					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressRequestEnd" ] )
+					expect( starts[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "method", "path", "req", "startedAt" ] )
+					expect( starts[ 1 ].method ).toBe( "GET" )
+					expect( starts[ 1 ].path ).toBe( "/feeds/42" )
+					expect( starts[ 1 ].req.originalUrl ).toBe( "/feeds/42?x=1" )
+					expect( isDate( starts[ 1 ].startedAt ) ).toBeTrue()
+					expect( ends[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "durationMs", "method", "path", "route", "status" ] )
+					expect( ends[ 1 ].method ).toBe( "GET" )
+					expect( ends[ 1 ].path ).toBe( "/feeds/42" )
+					expect( ends[ 1 ].route ).toBe( "GET /feeds/:id" )
+					expect( ends[ 1 ].status ).toBe( 200 )
+					expect( ends[ 1 ].durationMs ).toBeGTE( 0 )
+				} )
+
+				it( "reports a mounted route by its full pattern", function() {
+					_app().inject( "/api/v2/items/9" )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].route ).toBe( "GET /api/v:version/items/:itemId" )
+				} )
+
+				it( "fires onExpressError for a throwing handler, before the end event", function() {
+					var res = _app().inject( "/boom" )
+					var errors = _of( "onExpressError" )
+
+					expect( res.statusCode ).toBe( 500 )
+					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressError", "onExpressRequestEnd" ] )
+					expect( errors[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "exception", "method", "path", "route" ] )
+					expect( errors[ 1 ].exception.message ).toBe( "handler blew up" )
+					expect( errors[ 1 ].method ).toBe( "GET" )
+					expect( errors[ 1 ].path ).toBe( "/boom" )
+					expect( errors[ 1 ].route ).toBe( "GET /boom" )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].status ).toBe( 500 )
+				} )
+
+				it( "fires onExpressError for a throwing middleware, with no route matched", function() {
+					var app = new "../../models/BoxExpress"()
+					app.use( ( req, res, next ) => { throw( message = "middleware blew up" ) } )
+					app.get( "/x", ( req, res ) => res.send( "x" ) )
+
+					app.inject( "/x" )
+					var errors = _of( "onExpressError" )
+
+					expect( errors.len() ).toBe( 1 )
+					expect( errors[ 1 ].exception.message ).toBe( "middleware blew up" )
+					expect( errors[ 1 ].route ).toBe( "<unmatched>" )
+				} )
+
+				it( "fires onExpressError once even when an error handler answers", function() {
+					var app = _app()
+					app.use( ( err, req, res, next ) => res.status( 418 ).send( "handled" ) )
+
+					var res = app.inject( "/boom" )
+
+					expect( res.statusCode ).toBe( 418 )
+					expect( _of( "onExpressError" ).len() ).toBe( 1 )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].status ).toBe( 418 )
+				} )
+
+				it( "fires onExpressError for next( err ) as well as a throw", function() {
+					var app = new "../../models/BoxExpress"()
+					app.get( "/passed", ( req, res, next ) => next( "passed along" ) )
+
+					app.inject( "/passed" )
+
+					expect( _of( "onExpressError" ).len() ).toBe( 1 )
+					expect( _of( "onExpressError" )[ 1 ].exception ).toBe( "passed along" )
+				} )
+
+				it( "ends a 404 with the route <unmatched>, and no error event", function() {
+					var res = _app().inject( "/no/such/page" )
+					var ends = _of( "onExpressRequestEnd" )
+
+					expect( res.statusCode ).toBe( 404 )
+					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressRequestEnd" ] )
+					expect( ends[ 1 ].route ).toBe( "<unmatched>" )
+					expect( ends[ 1 ].path ).toBe( "/no/such/page" )
+					expect( ends[ 1 ].status ).toBe( 404 )
+				} )
+
+				it( "ends a request that was refused before routing", function() {
+					var app = _app()
+					app.set( "maxBodySize", 4 )
+
+					var res = app.inject( { method: "POST", url: "/feeds/1", body: "far too long" } )
+
+					expect( res.statusCode ).toBe( 413 )
+					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressRequestEnd" ] )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].status ).toBe( 413 )
+				} )
+
+				it( "does not let a throwing listener change the status or body", function() {
+					var quiet = _app().inject( "/feeds/42" )
+					var quietError = _app().inject( "/boom" )
+					var quietMissing = _app().inject( "/no/such/page" )
+
+					variables.throwing.set( true )
+					var loud = _app().inject( "/feeds/42" )
+					var loudError = _app().inject( "/boom" )
+					var loudMissing = _app().inject( "/no/such/page" )
+					variables.throwing.set( false )
+
+					expect( loud.statusCode ).toBe( 200 )
+					expect( loud.body ).toBe( quiet.body )
+					expect( loudError.statusCode ).toBe( 500 )
+					expect( loudError.body ).toBe( quietError.body )
+					expect( loudMissing.statusCode ).toBe( 404 )
+					expect( loudMissing.body ).toBe( quietMissing.body )
+				} )
+
+			} )
+
+			describe( "over real HTTP", function() {
+
+				it( "fires all three on the request's own thread", function() {
+					var res = variables.client.get( "http://localhost:#variables.testPort#/boom" )
+					_waitFor( "onExpressRequestEnd" )
+
+					expect( res.statusCode ).toBe( 500 )
+					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressError", "onExpressRequestEnd" ] )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].route ).toBe( "GET /boom" )
+				} )
+
+				it( "ends a 404 with the route <unmatched>", function() {
+					var res = variables.client.get( "http://localhost:#variables.testPort#/feeds/42/extra" )
+					_waitFor( "onExpressRequestEnd" )
+
+					expect( res.statusCode ).toBe( 404 )
+					expect( _of( "onExpressRequestEnd" ).len() ).toBe( 1 )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].route ).toBe( "<unmatched>" )
+				} )
+
+				it( "answers normally while a listener throws", function() {
+					variables.throwing.set( true )
+					var res = variables.client.get( "http://localhost:#variables.testPort#/feeds/42" )
+					_waitFor( "onExpressRequestEnd" )
+					variables.throwing.set( false )
+
+					expect( res.statusCode ).toBe( 200 )
+					expect( res.body ).toBe( '{"id":"42"}' )
+				} )
+
+			} )
+
+		} )
+
+	}
+
+}
