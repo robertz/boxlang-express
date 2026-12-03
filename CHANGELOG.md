@@ -6,7 +6,7 @@
   `onRequestStart` / `onRequestEnd` / `onError` interception points never
   fire for a BoxExpress request, so the framework now announces its own:
   `onExpressRequestStart` (`{ req, method, path, startedAt }`, before any
-  middleware), `onExpressError` (`{ exception, method, path, route }`,
+  middleware), `onExpressError` (`{ exception, method, path, route, responseSent }`,
   once per request, the first time an error is thrown or passed to
   `next( err )`) and `onExpressRequestEnd` (`{ method, path, route,
   status, durationMs }`, once per request after the response is sent).
@@ -17,7 +17,15 @@
   listen behaves as before.
 - **`req.routePattern`** (`models/Router.bx`) is the pattern of the
   matched route as registered (`/feeds/:id`), with the mount path in
-  front inside a mounted router. Unset until a route matches.
+  front inside a mounted router. Unset until a route matches, and emptied
+  if that route calls `next()`.
+- **An error no error handler answers is logged** (`models/Router.bx`).
+  The default `500` was sent without printing anything, although the docs
+  said the real message went to stdout. It now prints
+  `Unhandled error, GET /path: message`, with the request id when
+  `requestId` is on. The response is unchanged.
+- `ModuleConfig.bx` reported version 0.2.29 in the 0.2.30 release; it now
+  matches `box.json`.
 
 **0.2.30**
 - **An error after the response is sent is logged** (`models/Router.bx`,

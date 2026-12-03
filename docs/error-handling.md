@@ -5,7 +5,9 @@ throws (or calls `next(err)`) and no error-handling middleware is registered,
 a default `500` JSON response is sent — with a generic `"Internal Server
 Error"` message, not the real exception message, since that can otherwise
 leak internal details (file paths, driver errors, etc.) to an unauthenticated
-client. The real message is still logged to stdout either way. Opt in to
+client. The real message is still logged to stdout either way
+(`Unhandled error, GET /orders: message`, with the request id when
+`requestId` is on). Opt in to
 seeing it in the response too — for local development, never in
 production — with:
 

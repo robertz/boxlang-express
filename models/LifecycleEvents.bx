@@ -10,13 +10,40 @@ class {
 
 	static {
 		UNMATCHED = "<unmatched>"
-		POINTS = {
-			start: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestStart" ),
-			end: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestEnd" ),
-			error: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressError" )
+		POINTS = {}
+		INTERCEPTORS = ""
+		// Each step is guarded: a BoxLang version that lacks one of these
+		// must cost the listener check, never a request.
+		try {
+			INTERCEPTORS = getBoxRuntime().getInterceptorService()
+			POINTS = {
+				start: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestStart" ),
+				end: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestEnd" ),
+				error: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressError" )
+			}
+		} catch ( any ignore ) {
 		}
-		INTERCEPTORS = getBoxRuntime().getInterceptorService()
-		boxRegisterInterceptionPoints( [ "onExpressRequestStart", "onExpressRequestEnd", "onExpressError" ] )
+		try {
+			boxRegisterInterceptionPoints( [ "onExpressRequestStart", "onExpressRequestEnd", "onExpressError" ] )
+		} catch ( any ignore ) {
+		}
+	}
+
+	/**
+	 * Unknown counts as yes: announcing to nobody is harmless, and
+	 * skipping a real listener is not.
+	 */
+	static function listening( point ) {
+		try {
+			return static.INTERCEPTORS.hasState( static.POINTS[ point ] )
+		} catch ( any ignore ) {
+			return true
+		}
+	}
+
+	static function routeOf( req ) {
+		var pattern = req.routePattern ?: ""
+		return len( pattern ) ? req.method & " " & pattern : static.UNMATCHED
 	}
 
 	/**
@@ -32,7 +59,7 @@ class {
 	}
 
 	static function requestStart( req ) {
-		if ( !static.INTERCEPTORS.hasState( static.POINTS.start ) ) {
+		if ( !static.listening( "start" ) ) {
 			return
 		}
 		try {
@@ -47,18 +74,17 @@ class {
 		}
 	}
 
-	static function requestEnd( req, res, startedNs ) {
-		if ( !static.INTERCEPTORS.hasState( static.POINTS.end ) ) {
+	static function requestEnd( req, res, elapsedNs ) {
+		if ( !static.listening( "end" ) ) {
 			return
 		}
 		try {
-			var pattern = req.routePattern ?: ""
 			boxAnnounce( "onExpressRequestEnd", {
 				method: req.method,
 				path: toString( req.originalUrl ?: req.path ).listFirst( "?" ),
-				route: len( pattern ) ? req.method & " " & pattern : static.UNMATCHED,
+				route: static.routeOf( req ),
 				status: res.getStatusCode(),
-				durationMs: round( ( createObject( "java", "java.lang.System" ).nanoTime() - startedNs ) / 10000 ) / 100
+				durationMs: round( elapsedNs / 10000 ) / 100
 			} )
 		} catch ( any e ) {
 			println( "[BoxExpress] onExpressRequestEnd listener failed: " & static.describe( e ) )
@@ -69,21 +95,21 @@ class {
 	 * Once per request, however many routers the error passes through on
 	 * its way to an error handler.
 	 */
-	static function error( err, req ) {
+	static function error( err, req, res ) {
 		if ( req._errorAnnounced ?: false ) {
 			return
 		}
 		req._errorAnnounced = true
-		if ( !static.INTERCEPTORS.hasState( static.POINTS.error ) ) {
+		if ( !static.listening( "error" ) ) {
 			return
 		}
 		try {
-			var pattern = req.routePattern ?: ""
 			boxAnnounce( "onExpressError", {
 				exception: err,
 				method: req.method,
 				path: toString( req.originalUrl ?: req.path ).listFirst( "?" ),
-				route: len( pattern ) ? req.method & " " & pattern : static.UNMATCHED
+				route: static.routeOf( req ),
+				responseSent: res.isSent()
 			} )
 		} catch ( any e ) {
 			println( "[BoxExpress] onExpressError listener failed: " & static.describe( e ) )

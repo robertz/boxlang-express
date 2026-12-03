@@ -10,7 +10,7 @@ request never enters, so they do not fire here; these do.
 | Point | When | Data |
 |---|---|---|
 | `onExpressRequestStart` | once the request is read, before any middleware or route | `{ req, method, path, startedAt }` |
-| `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route }` |
+| `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route, responseSent }` |
 | `onExpressRequestEnd` | after the response is sent, whatever the outcome | `{ method, path, route, status, durationMs }` |
 
 ```js
@@ -33,13 +33,18 @@ app = boxExpress()
 - `method` — the request method, as `req.method`.
 - `path` — the full request path without the query string (`/feeds/42`),
   the same value the access log prints. It does not change inside a
-  mounted router the way `req.path` does.
+  mounted router the way `req.path` does. It is what the client sent,
+  decoded, so it can hold a newline or a terminal escape: strip control
+  characters before printing it, or print `route` instead.
 - `route` — the method and the **pattern** of the route that matched:
   `GET /feeds/:id`, not `GET /feeds/42`. A route in a mounted router has
   the mount path in front (`GET /api/v:version/items/:itemId`). When no
   route matched it is `<unmatched>`: a `404`, a request answered by
   middleware (a static file, a rate-limit `429`, a `413`), or an error
-  thrown before a route was reached. Group metrics by `route`, never by
+  thrown before a route was reached. A route that calls `next()` has
+  passed the request on and no longer counts, so a `404` behind
+  `app.all( "/api/*", requireAuth )` is still `<unmatched>`. Group metrics
+  by `route`, never by
   `path` — a path has an id in it, so every record would get its own
   series.
 - `req` — the [Request](request.md) itself, on `onExpressRequestStart`
@@ -49,15 +54,20 @@ app = boxExpress()
 - `status` — the status code that was sent.
 - `durationMs` — time from the request arriving to the response being
   sent, in milliseconds to two decimal places, from a monotonic clock
-  (`System.nanoTime()`). For an SSE stream or a download it covers the
+  (`System.nanoTime()`). It is the same figure the access log and
+  `app.metrics()` record. For an SSE stream or a download it covers the
   whole stream.
 - `exception` — what was thrown, or whatever was passed to `next( err )`.
+- `responseSent` — `true` when the error came after the response had
+  gone out, so the client never saw it. A client that disconnects in the
+  middle of a download or an SSE stream arrives this way; an error
+  monitor will usually want to count these separately, or not at all.
 
 The matched pattern is also on the request as `req.routePattern`
 (`/feeds/:id`, without the method), from the moment a route matches. It
 is not set while app-level middleware runs, since no route has matched
-yet; middleware that wants it can read it after `next()` returns or in
-`res.onBeforeSend()`.
+yet, and it is emptied again if the route calls `next()`; middleware that
+wants it can read it after `next()` returns or in `res.onBeforeSend()`.
 
 ## What fires when
 
@@ -69,12 +79,16 @@ yet; middleware that wants it can read it after `next()` returns or in
   first appears, whether or not an error-handling middleware then turns it
   into a tidy response. It comes before `onExpressRequestEnd`, except for
   an error raised [after the response was sent](error-handling.md#errors-after-the-response-is-sent)
-  from another thread. A request timeout is not an error here; look for
+  from another thread; either way such an error has `responseSent: true`.
+  A request timeout is not an error here; look for
   `status: 503` on the end event.
 - **`app.inject()`** fires all three, the same as a real request.
-- **Not covered:** `app.ws()` upgrade requests and the messages on an open
-  socket, and a request so malformed that the `Request` object could not
-  be built (it gets a bare `500`).
+- **WebSockets:** an `app.ws()` upgrade request fires no start or end
+  event, and neither do the messages on an open socket. An error in a
+  route's `use` middleware does fire `onExpressError`, with the route
+  `<unmatched>`.
+- **Not covered:** a request so malformed that the `Request` object could
+  not be built (it gets a bare `500`).
 
 ## Rules for listeners
 

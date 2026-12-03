@@ -161,8 +161,8 @@ compress or transcode responses.
 - `req.routePattern` — the pattern of the route that matched, as it was
   registered: `/feeds/:id` for a request to `/feeds/42`, with the mount
   path in front for a route in a mounted router (`/api/items/:id`). Not
-  set until a route matches, so read it as `req.routePattern ?: ""` in
-  middleware. The [lifecycle events](lifecycle-events.md) report it as
+  set until a route matches, and emptied if that route calls `next()`, so
+  read it as `req.routePattern ?: ""` in middleware. The [lifecycle events](lifecycle-events.md) report it as
   `route`.
 - `req.baseUrl` — the path the current router or path-scoped middleware is
   mounted at, `""` at the top level. Inside a router mounted with

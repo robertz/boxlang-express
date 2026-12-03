@@ -145,7 +145,7 @@ while nobody listens.
 | Point | When | Data |
 |---|---|---|
 | `onExpressRequestStart` | before any middleware or route | `{ req, method, path, startedAt }` |
-| `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route }` |
+| `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route, responseSent }` |
 | `onExpressRequestEnd` | after the response is sent, once per request | `{ method, path, route, status, durationMs }` |
 
 `route` is the matched pattern (`GET /feeds/:id`), or `<unmatched>`.

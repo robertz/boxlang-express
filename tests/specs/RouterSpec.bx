@@ -364,6 +364,25 @@ class extends="testbox.system.BaseSpec" {
 				expect( res.getBody() ).toBe( "ok" )
 			} )
 
+			it( "logs an error that no error handler answered", function() {
+				var router = new "../../models/Router"()
+				var res = _fakeRes()
+				router.get( "/boom", ( req, res ) => { throw( message = "nobody handles this", type = "TestError" ) } )
+				router.dispatch( _fakeReq( "GET", "/boom" ), res )
+
+				expect( router._unhandledErrorCount() ).toBe( 1 )
+				expect( res.getStatusCode() ).toBe( 500 )
+			} )
+
+			it( "does not log an error that an error handler answered", function() {
+				var router = new "../../models/Router"()
+				router.get( "/boom", ( req, res ) => { throw( message = "handled", type = "TestError" ) } )
+				router.use( ( err, req, res, next ) => res.status( 400 ).send( "handled" ) )
+				router.dispatch( _fakeReq( "GET", "/boom" ), _fakeRes() )
+
+				expect( router._unhandledErrorCount() ).toBe( 0 )
+			} )
+
 			it( "logs a late error once when it is thrown inside a mounted router", function() {
 				var router = new "../../models/Router"()
 				var child = new "../../models/Router"()

@@ -27,9 +27,10 @@ class extends="testbox.system.BaseSpec" {
 	}
 
 	private function _listen( point, events, recording, throwing ) {
+		var threads = createObject( "java", "java.lang.Thread" )
 		boxRegisterInterceptor( ( data ) => {
 			if ( recording.get() ) {
-				events.add( { point: point, data: data } )
+				events.add( { point: point, data: data, thread: threads.currentThread().threadId() } )
 			}
 			if ( throwing.get() ) {
 				throw( message = "listener blew up in #point#" )
@@ -42,6 +43,11 @@ class extends="testbox.system.BaseSpec" {
 		app.set( "log", false )
 		app.get( "/feeds/:id", ( req, res ) => res.json( { id: req.params.id } ) )
 		app.get( "/boom", ( req, res ) => { throw( message = "handler blew up", type = "Spec.Boom" ) } )
+		app.get( "/thread", ( req, res ) => res.send( toString( createObject( "java", "java.lang.Thread" ).currentThread().threadId() ) ) )
+		app.get( "/late", ( req, res ) => {
+			res.send( "sent" )
+			throw( message = "late" )
+		} )
 
 		var api = new "../../models/Router"()
 		api.get( "/items/:itemId", ( req, res ) => res.send( "item" ) )
@@ -125,6 +131,22 @@ class extends="testbox.system.BaseSpec" {
 					expect( indexReq.routePattern ).toBe( "/api/v:version/items" )
 				} )
 
+				it( "clears it when the matched route passes the request on", function() {
+					var router = new "../../models/Router"()
+					var req = _fakeReq( "GET", "/api/nope" )
+					router.all( "/api/*", ( req, res, next ) => next() )
+					router.dispatch( req, _fakeRes() )
+					expect( req.routePattern ).toBe( "" )
+				} )
+
+				it( "keeps the last route of a chain of handlers on one path", function() {
+					var router = new "../../models/Router"()
+					var req = _fakeReq( "GET", "/chain/1" )
+					router.get( "/chain/:id", ( req, res, next ) => next(), ( req, res ) => res.send( "ok" ) )
+					router.dispatch( req, _fakeRes() )
+					expect( req.routePattern ).toBe( "/chain/:id" )
+				} )
+
 				it( "leaves it unset when only middleware ran", function() {
 					var router = new "../../models/Router"()
 					var req = _fakeReq( "GET", "/nothing" )
@@ -183,7 +205,8 @@ class extends="testbox.system.BaseSpec" {
 
 					expect( res.statusCode ).toBe( 500 )
 					expect( _points() ).toBe( [ "onExpressRequestStart", "onExpressError", "onExpressRequestEnd" ] )
-					expect( errors[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "exception", "method", "path", "route" ] )
+					expect( errors[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "exception", "method", "path", "responseSent", "route" ] )
+					expect( errors[ 1 ].responseSent ).toBeFalse()
 					expect( errors[ 1 ].exception.message ).toBe( "handler blew up" )
 					expect( errors[ 1 ].method ).toBe( "GET" )
 					expect( errors[ 1 ].path ).toBe( "/boom" )
@@ -223,6 +246,25 @@ class extends="testbox.system.BaseSpec" {
 
 					expect( _of( "onExpressError" ).len() ).toBe( 1 )
 					expect( _of( "onExpressError" )[ 1 ].exception ).toBe( "passed along" )
+				} )
+
+				it( "marks an error raised after the response was sent", function() {
+					var res = _app().inject( "/late" )
+					var errors = _of( "onExpressError" )
+
+					expect( res.statusCode ).toBe( 200 )
+					expect( errors.len() ).toBe( 1 )
+					expect( errors[ 1 ].responseSent ).toBeTrue()
+				} )
+
+				it( "ends a 404 as <unmatched> after a route that only passed it on", function() {
+					var app = new "../../models/BoxExpress"()
+					app.all( "/api/*", ( req, res, next ) => next() )
+
+					var res = app.inject( "/api/nope" )
+
+					expect( res.statusCode ).toBe( 404 )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].route ).toBe( "<unmatched>" )
 				} )
 
 				it( "ends a 404 with the route <unmatched>, and no error event", function() {
@@ -270,7 +312,17 @@ class extends="testbox.system.BaseSpec" {
 
 			describe( "over real HTTP", function() {
 
-				it( "fires all three on the request's own thread", function() {
+				it( "announces start and end on the thread that runs the handler", function() {
+					var res = variables.client.get( "http://localhost:#variables.testPort#/thread" )
+					_waitFor( "onExpressRequestEnd" )
+
+					expect( variables.events.len() ).toBe( 2 )
+					for ( var entry in variables.events ) {
+						expect( toString( entry.thread ) ).toBe( res.body )
+					}
+				} )
+
+				it( "fires all three, in order", function() {
 					var res = variables.client.get( "http://localhost:#variables.testPort#/boom" )
 					_waitFor( "onExpressRequestEnd" )
 
