@@ -13,6 +13,7 @@ class {
 		variables.settings = settings
 		variables.paramHandlers = {}
 		variables.lateErrorCount = 0
+		variables.unhandledErrorCount = 0
 		return this
 	}
 
@@ -148,6 +149,16 @@ class {
 		var cachedSegments = javacast( "null", "" )
 
 		next = function( err ) {
+			if ( isNull( err ) ) {
+				// A route that passes the request on is no longer the route
+				// that answers it.
+				if ( len( req.routePattern ?: "" ) ) {
+					req.routePattern = ""
+				}
+			} else if ( !( req.timedOut ?: false ) ) {
+				LifecycleEvents::error( err, req, res )
+			}
+
 			if ( res.isSent() ) {
 				// Nothing can be sent any more, so error handlers are skipped,
 				// but the error itself must not vanish.
@@ -241,7 +252,12 @@ class {
 				}
 
 				if ( layer.isRouter ) {
-					layer.router.dispatch( req, res, scopedNext )
+					var savedMountPattern = req._mountPattern ?: ""
+					req._mountPattern = _joinPattern( savedMountPattern, layer.pattern.path )
+					layer.router.dispatch( req, res, function( innerErr ) {
+						req._mountPattern = savedMountPattern
+						isNull( innerErr ) ? scopedNext() : scopedNext( innerErr )
+					} )
 				} else {
 					try {
 						if ( isErrorLayer ) {
@@ -257,6 +273,8 @@ class {
 				}
 				return
 			}
+
+			req.routePattern = _joinPattern( req._mountPattern ?: "", layer.pattern.path )
 
 			var pendingParams = []
 			for ( var paramName in matchResult.params ) {
@@ -327,6 +345,7 @@ class {
 			return
 		}
 		if ( !isNull( err ) ) {
+			_logUnhandledError( err, req )
 			var message = ( variables.settings[ "env" ] ?: "" ) == "development"
 				? _errorMessage( err )
 				: "Internal Server Error"
@@ -348,6 +367,20 @@ class {
 
 	function _lateErrorCount() {
 		return variables.lateErrorCount
+	}
+
+	function _logUnhandledError( err, req ) {
+		variables.unhandledErrorCount++
+		try {
+			var requestId = req.id ?: ""
+			var safePath = reReplace( toString( req.originalUrl ?: req.path ).listFirst( "?" ), "[\x00-\x1F\x7F-\x9F\u2028\u2029]", "?", "all" )
+			println( "[#dateTimeFormat( now(), 'yyyy-MM-dd HH:mm:ss' )#]" & ( len( requestId ) ? " [#requestId#]" : "" ) & " Unhandled error, #req.method# #safePath#: #_errorMessage( err )#" )
+		} catch ( any ignore ) {
+		}
+	}
+
+	function _unhandledErrorCount() {
+		return variables.unhandledErrorCount
 	}
 
 	private function _errorMessage( err ) {
@@ -454,7 +487,14 @@ class {
 				segments.append( { type: "literal", value: raw } )
 			}
 		}
-		return { segments: segments, paramNames: paramNames }
+		return { segments: segments, paramNames: paramNames, path: "/" & rawSegments.toList( "/" ) }
+	}
+
+	private function _joinPattern( base, path ) {
+		if ( path == "/" ) {
+			return len( base ) ? base : "/"
+		}
+		return ( base == "/" ? "" : base ) & path
 	}
 
 	/**

@@ -26,6 +26,9 @@ class accessors=true invokeImplicitAccessor=true {
 
 		this.method = exchangeAdapter.getMethod()
 		this.path = exchangeAdapter.getPath()
+		// The decoded path can itself hold a "?", so it can't be recovered
+		// from originalUrl, and this.path changes inside a mounted router.
+		this._fullPath = this.path
 		this.originalUrl = this.path & ( len( queryString ) ? "?" & queryString : "" )
 		// Over app.set( "parameterLimit" ), HttpBridge answers 400 before any
 		// handler runs; throwing here would make it a 500.

@@ -4,6 +4,7 @@
 `req.headers`, `req.get(name)`, `req.cookies`, `req.signedCookies` (see
 [Signed cookies](response.md#signed-cookies)), `req.ip`, `req.protocol`,
 `req.secure`, `req.hostname`, `req.subdomains`, `req.xhr`, `req.baseUrl`,
+`req.routePattern`,
 `req.fresh` / `req.stale` (see [Conditional requests](response.md#etags-and-conditional-requests)),
 `req.setTimeout(ms)` / `req.timedOut` (see [Timeouts and size
 limits](limits.md)),
@@ -157,6 +158,12 @@ compress or transcode responses.
   two labels are taken to be the domain; for `example.co.uk` set
   `app.set( "subdomain offset", 3 )`. Empty for an IP address. It's built
   from `req.hostname`, so it follows `trust proxy` the same way.
+- `req.routePattern` — the pattern of the route that matched, as it was
+  registered: `/feeds/:id` for a request to `/feeds/42`, with the mount
+  path in front for a route in a mounted router (`/api/items/:id`). Not
+  set until a route matches, and emptied if that route calls `next()`, so
+  read it as `req.routePattern ?: ""` in middleware. The [lifecycle events](lifecycle-events.md) report it as
+  `route`.
 - `req.baseUrl` — the path the current router or path-scoped middleware is
   mounted at, `""` at the top level. Inside a router mounted with
   `app.use( "/api", apiRouter )`, a request for `/api/users/42` has

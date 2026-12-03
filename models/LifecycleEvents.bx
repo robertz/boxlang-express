@@ -1,0 +1,123 @@
+/**
+ * Announces the request lifecycle as BoxLang interception points, for
+ * anything that wants to listen (boxRegisterInterceptor(), or a module's
+ * interceptor): onExpressRequestStart, onExpressRequestEnd, onExpressError.
+ *
+ * A point nobody listens to costs one lookup and builds no payload. A
+ * listener that throws is logged and never reaches the request.
+ */
+class {
+
+	static {
+		UNMATCHED = "<unmatched>"
+		POINTS = {}
+		INTERCEPTORS = ""
+		// Each step is guarded: a BoxLang version that lacks one of these
+		// must cost the listener check, never a request.
+		try {
+			INTERCEPTORS = getBoxRuntime().getInterceptorService()
+			POINTS = {
+				start: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestStart" ),
+				end: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestEnd" ),
+				error: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressError" )
+			}
+		} catch ( any ignore ) {
+		}
+		try {
+			boxRegisterInterceptionPoints( [ "onExpressRequestStart", "onExpressRequestEnd", "onExpressError" ] )
+		} catch ( any ignore ) {
+		}
+	}
+
+	/**
+	 * Unknown counts as yes: announcing to nobody is harmless, and
+	 * skipping a real listener is not.
+	 */
+	static function listening( point ) {
+		try {
+			return static.INTERCEPTORS.hasState( static.POINTS[ point ] )
+		} catch ( any ignore ) {
+			return true
+		}
+	}
+
+	static function pathOf( req ) {
+		return req._fullPath ?: toString( req.originalUrl ?: req.path ).listFirst( "?" )
+	}
+
+	static function routeOf( req ) {
+		var pattern = req.routePattern ?: ""
+		return len( pattern ) ? req.method & " " & pattern : static.UNMATCHED
+	}
+
+	/**
+	 * BoxLang wraps what a listener threw; the listener's own message is
+	 * on the cause.
+	 */
+	static function describe( e ) {
+		try {
+			return e.cause.message
+		} catch ( any ignore ) {
+			return e.message
+		}
+	}
+
+	static function requestStart( req ) {
+		if ( !static.listening( "start" ) ) {
+			return
+		}
+		try {
+			boxAnnounce( "onExpressRequestStart", {
+				req: req,
+				method: req.method,
+				path: static.pathOf( req ),
+				startedAt: now()
+			} )
+		} catch ( any e ) {
+			println( "[BoxExpress] onExpressRequestStart listener failed: " & static.describe( e ) )
+		}
+	}
+
+	static function requestEnd( req, res, elapsedNs ) {
+		if ( !static.listening( "end" ) ) {
+			return
+		}
+		try {
+			boxAnnounce( "onExpressRequestEnd", {
+				method: req.method,
+				path: static.pathOf( req ),
+				route: static.routeOf( req ),
+				status: res.getStatusCode(),
+				durationMs: round( elapsedNs / 10000 ) / 100
+			} )
+		} catch ( any e ) {
+			println( "[BoxExpress] onExpressRequestEnd listener failed: " & static.describe( e ) )
+		}
+	}
+
+	/**
+	 * Once per request, however many routers the error passes through on
+	 * its way to an error handler.
+	 */
+	static function error( err, req, res ) {
+		if ( req._errorAnnounced ?: false ) {
+			return
+		}
+		req._errorAnnounced = true
+		if ( !static.listening( "error" ) ) {
+			return
+		}
+		try {
+			boxAnnounce( "onExpressError", {
+				exception: err,
+				method: req.method,
+				path: static.pathOf( req ),
+				route: static.routeOf( req ),
+				responseSent: res.isSent()
+			} )
+		} catch ( any e ) {
+			println( "[BoxExpress] onExpressError listener failed: " & static.describe( e ) )
+		}
+	}
+
+}

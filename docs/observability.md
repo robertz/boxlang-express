@@ -100,3 +100,7 @@ Things worth knowing:
   response has already been sent.
 - Printing is a synchronized write. `"access"` and `"json"` cost the same
   one line per request as the default.
+
+**Lifecycle events.** To feed your own logger or metrics exporter, listen
+to the `onExpressRequestStart`, `onExpressRequestEnd` and `onExpressError`
+interception points — see [Lifecycle events](lifecycle-events.md).
