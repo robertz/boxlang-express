@@ -219,13 +219,17 @@ class {
 	 */
 	function _dispatchBinary( bytes ) {
 		if ( !isNull( variables.binaryCallback ) ) {
-			variables.binaryCallback( bytes )
+			var callback = variables.binaryCallback
+			var payload = arguments.bytes
+			IsolatedContext::run( () => callback( payload ) )
 		}
 	}
 
 	function _dispatchMessage( text ) {
 		if ( !isNull( variables.messageCallback ) ) {
-			variables.messageCallback( text )
+			var callback = variables.messageCallback
+			var payload = arguments.text
+			IsolatedContext::run( () => callback( payload ) )
 		}
 	}
 
@@ -239,7 +243,10 @@ class {
 	function _dispatchClose( code, reason ) {
 		variables.closed = true
 		variables.sendExecutor.shutdown()
-		_notifyClose( code, reason )
+		var self = this
+		var closeCode = arguments.code
+		var closeReason = arguments.reason
+		IsolatedContext::run( () => self._notifyClose( closeCode, closeReason ) )
 	}
 
 	/**

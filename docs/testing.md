@@ -38,3 +38,9 @@ response header refused for containing a newline all behave the same. Two
 things it can't do: `req.rawExchange()` is `null` (there is no Undertow
 behind an injected request), and `app.ws()` routes can't be reached this
 way — those need a real server and a WebSocket client.
+
+An injected request runs under a context of its own, like a real one, so
+it does not join a `transaction {}` opened around the `inject()` call. A
+spec that wraps `inject()` in a transaction to roll its writes back will
+find them committed; clean up with a delete, or point the app at a
+throwaway database.

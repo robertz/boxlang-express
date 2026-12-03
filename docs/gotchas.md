@@ -22,3 +22,13 @@ res.json( { method: req.method, path: req.path, query: req.query, params: req.pa
 
 The same applies to `res`, or any other class instance from this codebase
 (or your own) — pass `res.json()` a struct, never an object.
+
+`transaction {}` belongs to the request that opened it. Each request,
+scheduled job and WebSocket callback runs under a BoxLang context of its
+own, so a transaction, its connection and its rollback stay inside it
+(before 0.2.32 they were shared by everything running at the same time —
+upgrade if you use transactions). The other side of that: a thread you
+start yourself inside a handler (`bx:thread`, an executor) is outside the
+handler's transaction, as it would be anywhere in BoxLang. The `request`
+scope is not per request — it is the start script's, shared by every
+request — so keep per-request data on `req` or `res.locals`.

@@ -1,0 +1,50 @@
+/**
+ * Runs a function under a BoxLang context of its own.
+ *
+ * Every request, scheduled job and WebSocket callback is called from a
+ * Java thread through a proxy, and so runs under the context of the
+ * script that built the app. BoxLang keeps JDBC state on that context:
+ * the open transaction and the connection it holds. Shared, one request's
+ * transaction {} takes in every other request's queries, and its rollback
+ * undoes them. A ThreadBoxContext, what bx:thread gives its body, has its
+ * own connection manager and releases its connections when it ends.
+ */
+class {
+
+	static {
+		THREAD_CONTEXT = ""
+		AVAILABLE = false
+		// Tried once here, so a BoxLang version without this API costs
+		// the isolation and never a request.
+		try {
+			THREAD_CONTEXT = createObject( "java", "ortus.boxlang.runtime.context.ThreadBoxContext" )
+			AVAILABLE = THREAD_CONTEXT.runInContext( getBoxContext(), ( ctx ) => ctx.invokeFunction( () => true ) ) == true
+		} catch ( any ignore ) {
+		}
+		if ( !AVAILABLE ) {
+			println( "[BoxExpress] This BoxLang version can't give each request its own context; transaction {} will be shared between concurrent requests." )
+		}
+	}
+
+	static function run( fn ) {
+		if ( !static.AVAILABLE ) {
+			return fn()
+		}
+		// Caught inside and rethrown outside: an exception that crossed
+		// the proxy on its own would arrive wrapped in the proxy's.
+		var outcome = { failed: false }
+		static.THREAD_CONTEXT.runInContext( getBoxContext(), ( ctx ) => ctx.invokeFunction( () => {
+			try {
+				outcome.value = fn()
+			} catch ( any e ) {
+				outcome.failed = true
+				outcome.error = e
+			}
+		} ) )
+		if ( outcome.failed ) {
+			throw outcome.error
+		}
+		return outcome.value ?: javacast( "null", "" )
+	}
+
+}
