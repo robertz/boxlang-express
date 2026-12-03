@@ -22,6 +22,12 @@ class {
 	}
 
 	function handle( exchangeAdapter ) {
+		var self = this
+		var adapter = arguments.exchangeAdapter
+		IsolatedContext::run( () => self._handle( adapter ) )
+	}
+
+	function _handle( exchangeAdapter ) {
 		var req = ""
 		var res = ""
 		var requestId = ""

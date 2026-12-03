@@ -82,6 +82,27 @@ underlying runtime uses a bounded thread pool and has to worry about tying
 one up; this framework already gives every request a disposable thread by
 default.
 
+### A thread of its own is not a BoxLang context of its own
+
+Undertow calls into BoxLang through `createDynamicProxy()`, and a proxy
+runs its target under the context it was created in: the script that
+built the app. So until 0.2.32 every request, on whatever thread, shared
+that one context — and BoxLang keeps JDBC state on the context, not the
+thread. One request's `transaction {}` was open for every request running
+at the same time: their queries joined it, used its connection, and were
+rolled back with it. `isInTransaction()` returned `true` in a handler that
+had never opened one.
+
+`IsolatedContext.bx` fixes it by running each unit of work under a
+`ThreadBoxContext`, the same context `bx:thread` gives its body, which has
+its own connection manager and hands its connections back when it ends.
+`HttpBridge.handle()` does this for every request (real or `inject()`),
+`ThreadRunnable` for scheduled jobs and other background work, and
+`WebSocketConnection` / `WsUpgradeMiddleware` for socket callbacks and
+upgrade middleware. It costs about 13 microseconds a request. The
+`request` scope is still the script's, shared by every request; only JDBC
+state is per request.
+
 ## Never terminates TLS — and everything that follows from it
 
 BoxExpress assumes a reverse proxy (nginx, Caddy, Cloudflare, a cloud

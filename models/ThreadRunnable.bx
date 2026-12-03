@@ -11,7 +11,7 @@ class {
 	}
 
 	function run() {
-		variables.fn()
+		IsolatedContext::run( variables.fn )
 	}
 
 }

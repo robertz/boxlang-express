@@ -18,6 +18,7 @@ class {
 		variables.appLocals = appLocals
 		variables.requestKey = requestKey
 		variables.color = new "../AnsiColor"()
+		variables.isolated = new "../IsolatedContext"()
 		variables.routers = {}
 		for ( var path in routeMiddleware ) {
 			var router = new "../Router"( settings )
@@ -30,6 +31,12 @@ class {
 	}
 
 	function handleRequest( exchange ) {
+		var self = this
+		var upgradeExchange = arguments.exchange
+		variables.isolated.run( () => self._handleRequest( upgradeExchange ) )
+	}
+
+	function _handleRequest( exchange ) {
 		var path = exchange.getRequestPath()
 		var req = ""
 		var res = ""

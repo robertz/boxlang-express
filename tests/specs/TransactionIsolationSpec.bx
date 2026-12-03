@@ -1,0 +1,119 @@
+/**
+ * Every request runs under the context of the script that built the app.
+ * BoxLang keeps the open transaction on that context, so without a context
+ * of its own per request, one request's transaction {} is everyone's.
+ * No datasource is needed to see it: isInTransaction() is enough.
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function beforeAll() {
+		variables.testPort = 4971
+		variables.client = new "../helpers/HttpClient"()
+		variables.gate = _gate()
+		variables.liveApp = _app( variables.gate )
+		variables.liveApp.listen( port = variables.testPort, options = { block: false } )
+	}
+
+	function afterAll() {
+		variables.liveApp.close()
+	}
+
+	private function _gate() {
+		return {
+			entered: createObject( "java", "java.util.concurrent.Semaphore" ).init( 0 ),
+			release: createObject( "java", "java.util.concurrent.Semaphore" ).init( 0 )
+		}
+	}
+
+	private function _app( gate ) {
+		var app = new "../../models/BoxExpress"()
+		var seconds = createObject( "java", "java.util.concurrent.TimeUnit" ).SECONDS
+		app.set( "log", false )
+		app.get( "/hold", ( req, res ) => {
+			transaction {
+				gate.entered.release()
+				gate.release.tryAcquire( 5, seconds )
+			}
+			res.send( "held" )
+		} )
+		app.get( "/peek", ( req, res ) => res.send( toString( isInTransaction() ) ) )
+		app.get( "/boom", ( req, res ) => { throw( message = "typed", type = "Spec.Typed" ) } )
+		app.use( ( err, req, res, next ) => res.status( 500 ).send( err.type ) )
+		return app
+	}
+
+	private function _inThread( fn ) {
+		var t = createObject( "java", "java.lang.Thread" ).init( createDynamicProxy(
+			new "../../models/ThreadRunnable"( fn ),
+			[ "java.lang.Runnable" ]
+		) )
+		t.start()
+		return t
+	}
+
+	function run() {
+
+		describe( "transaction {} isolation", function() {
+
+			it( "keeps one request's transaction out of another, over real HTTP", function() {
+				var gate = variables.gate
+				var client = variables.client
+				var port = variables.testPort
+				var seconds = createObject( "java", "java.util.concurrent.TimeUnit" ).SECONDS
+				var holder = _inThread( function() { client.get( "http://localhost:#port#/hold" ) } )
+
+				expect( gate.entered.tryAcquire( 5, seconds ) ).withContext( "the holding request opened its transaction" ).toBeTrue()
+				var peek = client.get( "http://localhost:#port#/peek" )
+				gate.release.release()
+				holder.join( 5000 )
+
+				expect( peek.body ).toBe( "false" )
+			} )
+
+			it( "keeps one injected request's transaction out of another", function() {
+				var gate = _gate()
+				var app = _app( gate )
+				var seconds = createObject( "java", "java.util.concurrent.TimeUnit" ).SECONDS
+				var holder = _inThread( function() { app.inject( "/hold" ) } )
+
+				expect( gate.entered.tryAcquire( 5, seconds ) ).toBeTrue()
+				var peek = app.inject( "/peek" )
+				gate.release.release()
+				holder.join( 5000 )
+
+				expect( peek.body ).toBe( "false" )
+			} )
+
+			it( "keeps a scheduled job's transaction out of a request", function() {
+				var gate = _gate()
+				var app = _app( gate )
+				var seconds = createObject( "java", "java.util.concurrent.TimeUnit" ).SECONDS
+				app.schedule( 60000, function() {
+					transaction {
+						gate.entered.release()
+						gate.release.tryAcquire( 5, seconds )
+					}
+				}, { immediate: true } )
+				app.listen( port = 4972, options = { block: false } )
+
+				try {
+					expect( gate.entered.tryAcquire( 5, seconds ) ).withContext( "the job opened its transaction" ).toBeTrue()
+					var peek = app.inject( "/peek" )
+					expect( peek.body ).toBe( "false" )
+				} finally {
+					gate.release.release()
+					app.close()
+				}
+			} )
+
+			it( "still hands a thrown error, type and all, to the error handler", function() {
+				var res = _app( _gate() ).inject( "/boom" )
+				expect( res.statusCode ).toBe( 500 )
+				expect( res.body ).toBe( "Spec.Typed" )
+			} )
+
+		} )
+
+	}
+
+}
