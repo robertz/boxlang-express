@@ -1,6 +1,6 @@
 # Changelog
 
-**Unreleased**
+**0.2.31**
 - **Lifecycle events** (`models/LifecycleEvents.bx`,
   [docs/lifecycle-events.md](docs/lifecycle-events.md)). BoxLang's own
   `onRequestStart` / `onRequestEnd` / `onError` interception points never
@@ -28,8 +28,8 @@
   A request for `/files/what%3Fnow.txt` was logged as `/files/what`,
   because the path was cut at the first `?` after decoding. The lifecycle
   events report the full path too.
-- `ModuleConfig.bx` reported version 0.2.29 in the 0.2.30 release; it now
-  matches `box.json`.
+- `ModuleConfig.bx` reported version 0.2.29 in the 0.2.30 release; it is
+  back in step with `box.json`.
 
 **0.2.30**
 - **An error after the response is sent is logged** (`models/Router.bx`,
