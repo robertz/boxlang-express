@@ -41,6 +41,10 @@ class {
 		}
 	}
 
+	static function pathOf( req ) {
+		return req._fullPath ?: toString( req.originalUrl ?: req.path ).listFirst( "?" )
+	}
+
 	static function routeOf( req ) {
 		var pattern = req.routePattern ?: ""
 		return len( pattern ) ? req.method & " " & pattern : static.UNMATCHED
@@ -66,7 +70,7 @@ class {
 			boxAnnounce( "onExpressRequestStart", {
 				req: req,
 				method: req.method,
-				path: toString( req.originalUrl ?: req.path ).listFirst( "?" ),
+				path: static.pathOf( req ),
 				startedAt: now()
 			} )
 		} catch ( any e ) {
@@ -81,7 +85,7 @@ class {
 		try {
 			boxAnnounce( "onExpressRequestEnd", {
 				method: req.method,
-				path: toString( req.originalUrl ?: req.path ).listFirst( "?" ),
+				path: static.pathOf( req ),
 				route: static.routeOf( req ),
 				status: res.getStatusCode(),
 				durationMs: round( elapsedNs / 10000 ) / 100
@@ -107,7 +111,7 @@ class {
 			boxAnnounce( "onExpressError", {
 				exception: err,
 				method: req.method,
-				path: toString( req.originalUrl ?: req.path ).listFirst( "?" ),
+				path: static.pathOf( req ),
 				route: static.routeOf( req ),
 				responseSent: res.isSent()
 			} )

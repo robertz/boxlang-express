@@ -24,6 +24,10 @@
   said the real message went to stdout. It now prints
   `Unhandled error, GET /path: message`, with the request id when
   `requestId` is on. The response is unchanged.
+- **A `?` inside the path is kept in the access log** (`models/HttpBridge.bx`).
+  A request for `/files/what%3Fnow.txt` was logged as `/files/what`,
+  because the path was cut at the first `?` after decoding. The lifecycle
+  events report the full path too.
 - `ModuleConfig.bx` reported version 0.2.29 in the 0.2.30 release; it now
   matches `box.json`.
 

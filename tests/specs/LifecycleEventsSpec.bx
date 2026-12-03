@@ -194,6 +194,19 @@ class extends="testbox.system.BaseSpec" {
 					expect( ends[ 1 ].durationMs ).toBeGTE( 0 )
 				} )
 
+				it( "keeps a question mark that is part of the path", function() {
+					var app = new "../../models/BoxExpress"()
+					var logged = []
+					app.get( "/files/:name", ( req, res ) => res.send( req.params.name ) )
+
+					var res = app.inject( { url: "/files/what%3Fnow.txt?x=1", log: ( entry ) => logged.append( entry.path ) } )
+
+					expect( res.body ).toBe( "what?now.txt" )
+					expect( _of( "onExpressRequestStart" )[ 1 ].path ).toBe( "/files/what?now.txt" )
+					expect( _of( "onExpressRequestEnd" )[ 1 ].path ).toBe( "/files/what?now.txt" )
+					expect( logged ).toBe( [ "/files/what?now.txt" ] )
+				} )
+
 				it( "reports a mounted route by its full pattern", function() {
 					_app().inject( "/api/v2/items/9" )
 					expect( _of( "onExpressRequestEnd" )[ 1 ].route ).toBe( "GET /api/v:version/items/:itemId" )

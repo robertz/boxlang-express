@@ -143,7 +143,7 @@ class {
 			var entry = [
 				time: dateTimeFormat( now(), "iso" ),
 				method: req.method,
-				path: req.originalUrl.listFirst( "?" ),
+				path: req._fullPath,
 				status: res.getStatusCode(),
 				durationMs: durationMs,
 				bytes: res.getBytesWritten(),
@@ -209,7 +209,7 @@ class {
 		if ( res.isSent() ) {
 			return
 		}
-		println( variables.color.gray( "[#dateTimeFormat( now(), 'yyyy-MM-dd HH:mm:ss' )#]" ) & _idTag( requestId ) & " " & variables.color.red( "#req.method# #_logSafe( req.originalUrl.listFirst( '?' ) )# timed out after #req.timedOutAfterMs ?: 0#ms" ) )
+		println( variables.color.gray( "[#dateTimeFormat( now(), 'yyyy-MM-dd HH:mm:ss' )#]" ) & _idTag( requestId ) & " " & variables.color.red( "#req.method# #_logSafe( req._fullPath )# timed out after #req.timedOutAfterMs ?: 0#ms" ) )
 		try {
 			res.set( "Connection", "close" )
 			res.status( 503 ).json( { error: true, message: "Request timed out" } )
