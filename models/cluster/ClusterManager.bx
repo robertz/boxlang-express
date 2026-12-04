@@ -501,17 +501,20 @@ class {
 	 * mid-write throws. A peer heartbeating every few hundred milliseconds
 	 * hits that often enough that one failed read mustn't count as the peer
 	 * being gone: retry briefly, then let the caller decide.
+	 *
+	 * The retry is bounded by time, not attempts: on a busy machine one
+	 * rewrite can leave the file unreadable for tens of milliseconds (61 ms
+	 * seen on a loaded 2-CPU container), longer than three tries 10 ms apart.
 	 */
 	function _readKey( provider, key ) {
-		var attempt = 1
+		var giveUpAt = getTickCount() + 250
 		while ( true ) {
 			try {
 				return provider.get( key )
 			} catch ( any e ) {
-				if ( attempt >= 3 ) {
+				if ( getTickCount() >= giveUpAt ) {
 					rethrow
 				}
-				attempt++
 				sleep( 10 )
 			}
 		}
