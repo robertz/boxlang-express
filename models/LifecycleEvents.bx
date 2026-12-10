@@ -1,30 +1,38 @@
 /**
- * Announces the request lifecycle as BoxLang interception points, for
+ * Announces what BoxExpress is doing as BoxLang interception points, for
  * anything that wants to listen (boxRegisterInterceptor(), or a module's
- * interceptor): onExpressRequestStart, onExpressRequestEnd, onExpressError.
+ * interceptor). Requests: onExpressRequestStart, onExpressRequestEnd,
+ * onExpressError. Scheduled jobs: onExpressJobStart, onExpressJobError,
+ * onExpressJobEnd. WebSockets: onExpressSocketOpen, onExpressSocketError,
+ * onExpressSocketClose. And onExpressWarning, for what would otherwise
+ * only be printed.
  *
  * A point nobody listens to costs one lookup and builds no payload. A
- * listener that throws is logged and never reaches the request.
+ * listener that throws is logged and never reaches the caller.
  */
 class {
 
 	static {
 		UNMATCHED = "<unmatched>"
+		NAMES = [
+			"onExpressRequestStart", "onExpressRequestEnd", "onExpressError",
+			"onExpressJobStart", "onExpressJobError", "onExpressJobEnd",
+			"onExpressSocketOpen", "onExpressSocketError", "onExpressSocketClose",
+			"onExpressWarning"
+		]
 		POINTS = {}
 		INTERCEPTORS = ""
 		// Each step is guarded: a BoxLang version that lacks one of these
 		// must cost the listener check, never a request.
 		try {
 			INTERCEPTORS = getBoxRuntime().getInterceptorService()
-			POINTS = {
-				start: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestStart" ),
-				end: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressRequestEnd" ),
-				error: createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( "onExpressError" )
+			for ( var name in NAMES ) {
+				POINTS[ name ] = createObject( "java", "ortus.boxlang.runtime.scopes.Key" ).of( name )
 			}
 		} catch ( any ignore ) {
 		}
 		try {
-			boxRegisterInterceptionPoints( [ "onExpressRequestStart", "onExpressRequestEnd", "onExpressError" ] )
+			boxRegisterInterceptionPoints( NAMES )
 		} catch ( any ignore ) {
 		}
 	}
@@ -39,6 +47,18 @@ class {
 		} catch ( any ignore ) {
 			return true
 		}
+	}
+
+	static function announce( point, data ) {
+		try {
+			boxAnnounce( point, data )
+		} catch ( any e ) {
+			println( "[BoxExpress] #point# listener failed: " & static.describe( e ) )
+		}
+	}
+
+	static function elapsedMs( elapsedNs ) {
+		return round( elapsedNs / 10000 ) / 100
 	}
 
 	static function pathOf( req ) {
@@ -63,35 +83,33 @@ class {
 	}
 
 	static function requestStart( req ) {
-		if ( !static.listening( "start" ) ) {
+		if ( !static.listening( "onExpressRequestStart" ) ) {
 			return
 		}
-		try {
-			boxAnnounce( "onExpressRequestStart", {
-				req: req,
-				method: req.method,
-				path: static.pathOf( req ),
-				startedAt: now()
-			} )
-		} catch ( any e ) {
-			println( "[BoxExpress] onExpressRequestStart listener failed: " & static.describe( e ) )
-		}
+		static.announce( "onExpressRequestStart", {
+			req: req,
+			method: req.method,
+			path: static.pathOf( req ),
+			startedAt: now()
+		} )
 	}
 
 	static function requestEnd( req, res, elapsedNs ) {
-		if ( !static.listening( "end" ) ) {
+		if ( !static.listening( "onExpressRequestEnd" ) ) {
 			return
 		}
 		try {
-			boxAnnounce( "onExpressRequestEnd", {
+			static.announce( "onExpressRequestEnd", {
 				method: req.method,
 				path: static.pathOf( req ),
 				route: static.routeOf( req ),
 				status: res.getStatusCode(),
-				durationMs: round( elapsedNs / 10000 ) / 100
+				durationMs: static.elapsedMs( elapsedNs ),
+				streamed: res.isStreamed(),
+				timedOut: req.timedOut ?: false
 			} )
 		} catch ( any e ) {
-			println( "[BoxExpress] onExpressRequestEnd listener failed: " & static.describe( e ) )
+			println( "[BoxExpress] onExpressRequestEnd could not be announced: #e.message#" )
 		}
 	}
 
@@ -104,11 +122,11 @@ class {
 			return
 		}
 		req._errorAnnounced = true
-		if ( !static.listening( "error" ) ) {
+		if ( !static.listening( "onExpressError" ) ) {
 			return
 		}
 		try {
-			boxAnnounce( "onExpressError", {
+			static.announce( "onExpressError", {
 				exception: err,
 				method: req.method,
 				path: static.pathOf( req ),
@@ -116,7 +134,55 @@ class {
 				responseSent: res.isSent()
 			} )
 		} catch ( any e ) {
-			println( "[BoxExpress] onExpressError listener failed: " & static.describe( e ) )
+			println( "[BoxExpress] onExpressError could not be announced: #e.message#" )
+		}
+	}
+
+	static function jobStart( name ) {
+		if ( static.listening( "onExpressJobStart" ) ) {
+			static.announce( "onExpressJobStart", { name: name } )
+		}
+	}
+
+	static function jobError( name, err ) {
+		if ( static.listening( "onExpressJobError" ) ) {
+			static.announce( "onExpressJobError", { name: name, exception: err } )
+		}
+	}
+
+	static function jobEnd( name, elapsedNs, failed ) {
+		if ( static.listening( "onExpressJobEnd" ) ) {
+			static.announce( "onExpressJobEnd", { name: name, durationMs: static.elapsedMs( elapsedNs ), failed: failed } )
+		}
+	}
+
+	static function socketOpen( path ) {
+		if ( static.listening( "onExpressSocketOpen" ) ) {
+			static.announce( "onExpressSocketOpen", { path: path } )
+		}
+	}
+
+	static function socketError( path, err ) {
+		if ( static.listening( "onExpressSocketError" ) ) {
+			static.announce( "onExpressSocketError", { path: path, exception: err } )
+		}
+	}
+
+	static function socketClose( path, code, elapsedNs ) {
+		if ( static.listening( "onExpressSocketClose" ) ) {
+			static.announce( "onExpressSocketClose", { path: path, code: code, durationMs: static.elapsedMs( elapsedNs ) } )
+		}
+	}
+
+	/**
+	 * Prints the line as BoxExpress always has, and announces it without
+	 * its "[Tag] " prefix, so a listener can count what a log reader
+	 * would have had to notice.
+	 */
+	static function warning( source, line ) {
+		println( line )
+		if ( static.listening( "onExpressWarning" ) ) {
+			static.announce( "onExpressWarning", { source: source, message: reReplace( toString( line ), "^\[[^\]]+\]\s*", "" ) } )
 		}
 	}
 

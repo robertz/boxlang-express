@@ -36,6 +36,10 @@ class {
 		return variables.sent
 	}
 
+	function isStreamed() {
+		return variables.streamed ?: false
+	}
+
 	function status( code ) {
 		variables.statusCode = code
 		return this
@@ -691,6 +695,7 @@ class {
 		set( "Connection", "keep-alive" )
 		set( "X-Accel-Buffering", "no" )
 
+		variables.streamed = true
 		var outStream = variables.exchangeAdapter.getResponseOutputStream()
 		var emitter = new SseEmitter( outStream )
 

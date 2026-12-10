@@ -191,6 +191,20 @@ class {
 	 * this connection once it's gone) — separate from onClose(), which belongs
 	 * to application code.
 	 */
+	/**
+	 * The route this socket was opened on. Announced here, before the
+	 * app's handler runs, so an open always precedes its close.
+	 */
+	function _opened( path ) {
+		variables.path = path
+		variables.openedNs = createObject( "java", "java.lang.System" ).nanoTime()
+		LifecycleEvents::socketOpen( path )
+	}
+
+	function _announceError( err ) {
+		LifecycleEvents::socketError( variables.path ?: "", err )
+	}
+
 	function _onFinalClose( callback ) {
 		variables.finalizer = callback
 	}
@@ -200,6 +214,9 @@ class {
 			return
 		}
 		variables.closeNotified = true
+		if ( !isNull( variables.openedNs ) ) {
+			LifecycleEvents::socketClose( variables.path, code, createObject( "java", "java.lang.System" ).nanoTime() - variables.openedNs )
+		}
 		if ( !isNull( variables.finalizer ) ) {
 			variables.finalizer()
 		}
@@ -221,7 +238,7 @@ class {
 		if ( !isNull( variables.binaryCallback ) ) {
 			var callback = variables.binaryCallback
 			var payload = arguments.bytes
-			IsolatedContext::run( () => callback( payload ) )
+			_guarded( () => callback( payload ) )
 		}
 	}
 
@@ -229,7 +246,20 @@ class {
 		if ( !isNull( variables.messageCallback ) ) {
 			var callback = variables.messageCallback
 			var payload = arguments.text
-			IsolatedContext::run( () => callback( payload ) )
+			_guarded( () => callback( payload ) )
+		}
+	}
+
+	/**
+	 * A callback that throws is announced and then rethrown, so whatever
+	 * handled it before still does.
+	 */
+	function _guarded( fn ) {
+		try {
+			IsolatedContext::run( fn )
+		} catch ( any e ) {
+			_announceError( e )
+			rethrow
 		}
 	}
 

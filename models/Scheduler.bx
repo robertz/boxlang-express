@@ -274,7 +274,7 @@ class {
 					return
 				}
 			} catch ( any e ) {
-				println( "[Scheduler] job '" & job.name & "' skipped this tick — couldn't check cluster manager election: " & e.message )
+				LifecycleEvents::warning( "scheduler", "[Scheduler] job '" & job.name & "' skipped this tick — couldn't check cluster manager election: " & e.message )
 				return
 			}
 		}
@@ -300,7 +300,7 @@ class {
 				job.skipped.incrementAndGet()
 				return
 			}
-			println( "[Scheduler] job '" & job.name & "' has been running for " & runningForMs & "ms (stall threshold " & job.stallThresholdMs & "ms) — starting a new run in its place so future ticks aren't blocked forever" )
+			LifecycleEvents::warning( "scheduler", "[Scheduler] job '" & job.name & "' has been running for " & runningForMs & "ms (stall threshold " & job.stallThresholdMs & "ms) — starting a new run in its place so future ticks aren't blocked forever" )
 			job.currentRunId.set( runId )
 		}
 		job.startedAt = getTickCount()
@@ -318,6 +318,8 @@ class {
 					var startedNs = createObject( "java", "java.lang.System" ).nanoTime()
 					job.activeRuns.incrementAndGet()
 					job.runs.incrementAndGet()
+					var failed = false
+					LifecycleEvents::jobStart( job.name )
 					try {
 						job.callback( job.handle )
 						job.lastDurationNanos.set( createObject( "java", "java.lang.System" ).nanoTime() - startedNs )
@@ -332,7 +334,10 @@ class {
 						// both of those: that setting only quiets routine
 						// traffic logging, never an actual caught failure.
 						println( "[Scheduler] job '" & job.name & "' threw: " & e.message )
+						failed = true
+						LifecycleEvents::jobError( job.name, e )
 					} finally {
+						LifecycleEvents::jobEnd( job.name, createObject( "java", "java.lang.System" ).nanoTime() - startedNs, failed )
 						job.activeRuns.decrementAndGet()
 						job.currentRunId.compareAndSet( runId, 0 )
 					}
@@ -345,7 +350,7 @@ class {
 			// otherwise "skip forever" thinking a previous run is still in
 			// flight.
 			job.currentRunId.compareAndSet( runId, 0 )
-			println( "[Scheduler] job '" & job.name & "' failed to submit: " & e.message )
+			LifecycleEvents::warning( "scheduler", "[Scheduler] job '" & job.name & "' failed to submit: " & e.message )
 		}
 	}
 

@@ -154,3 +154,10 @@ Things that trip people up:
 - The origin check (above) still runs first, before any middleware.
 - A route without `use` behaves exactly as before: the handler gets only
   `connection`, and there's no `connection.req`.
+
+## Events
+
+A socket opening, closing, or throwing in one of its callbacks is announced
+as `onExpressSocketOpen`, `onExpressSocketClose` and `onExpressSocketError`,
+for a listener that counts connections or reports failures — see
+[Lifecycle events](lifecycle-events.md#websockets).

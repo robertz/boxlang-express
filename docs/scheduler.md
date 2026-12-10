@@ -46,7 +46,10 @@ app, but each tick's actual callback runs on its own virtual thread
 (the same split `app.listen()` uses for HTTP requests) — a slow job
 never delays another job's tick. A thrown error inside a job is caught
 and logged (`[Scheduler] job 'name' threw: ...`), never left to kill
-future ticks of that job or any other.
+future ticks of that job or any other. Each run is also announced as
+`onExpressJobStart`, `onExpressJobError` and `onExpressJobEnd`, for a
+listener that times jobs or reports their failures — see
+[Lifecycle events](lifecycle-events.md#scheduled-jobs).
 
 `app.getScheduledJobs()` is an introspection getter, same pattern as
 `Stomp.bx`'s `getConnections()`/`getSubscriptions()` — a struct of live

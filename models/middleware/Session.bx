@@ -198,7 +198,7 @@ class {
 						sentSnapshot = JSONSerialize( req.session )
 					}
 				} catch ( any e ) {
-					println( "[BoxExpress] session save before send failed, retrying after the response: " & e.message )
+					new "../LifecycleEvents"().warning( "session", "[BoxExpress] session save before send failed, retrying after the response: " & e.message )
 				}
 			} )
 
@@ -269,7 +269,7 @@ class {
 				var now = _now()
 				if ( now - variables.lastFullWarningMs > 60000 ) {
 					variables.lastFullWarningMs = now
-					println( "[BoxExpress] session store is full (#variables.maxSessions# sessions) — new sessions aren't being stored. Raise maxSessions, or use a cache-backed store." )
+					new "../LifecycleEvents"().warning( "session", "[BoxExpress] session store is full (#variables.maxSessions# sessions) — new sessions aren't being stored. Raise maxSessions, or use a cache-backed store." )
 				}
 				return
 			}
