@@ -126,7 +126,7 @@ Operations:
 
 - [Testing without a server](docs/testing.md) — `app.inject()`
 - [Observability](docs/observability.md) — request IDs, `app.metrics()`, access log
-- [Lifecycle events](docs/lifecycle-events.md) — `onExpressRequestStart`, `onExpressRequestEnd`, `onExpressError`
+- [Lifecycle events](docs/lifecycle-events.md) — interception points for requests, scheduled jobs, WebSockets and warnings
 - [Health checks and graceful shutdown](docs/health-and-shutdown.md)
 - [Auto-restart on file change](docs/auto-restart.md)
 
@@ -146,9 +146,12 @@ while nobody listens.
 |---|---|---|
 | `onExpressRequestStart` | before any middleware or route | `{ req, method, path, startedAt }` |
 | `onExpressError` | the first time an error is thrown or passed to `next( err )` | `{ exception, method, path, route, responseSent }` |
-| `onExpressRequestEnd` | after the response is sent, once per request | `{ method, path, route, status, durationMs }` |
+| `onExpressRequestEnd` | after the response is sent, once per request | `{ method, path, route, status, durationMs, streamed, timedOut }` |
 
 `route` is the matched pattern (`GET /feeds/:id`), or `<unmatched>`.
+Scheduled jobs (`onExpressJobStart` / `JobError` / `JobEnd`), WebSockets
+(`onExpressSocketOpen` / `SocketError` / `SocketClose`) and operational
+warnings (`onExpressWarning`) are announced the same way.
 
 ```js
 boxRegisterInterceptor( ( data ) => {

@@ -103,4 +103,6 @@ Things worth knowing:
 
 **Lifecycle events.** To feed your own logger or metrics exporter, listen
 to the `onExpressRequestStart`, `onExpressRequestEnd` and `onExpressError`
-interception points — see [Lifecycle events](lifecycle-events.md).
+interception points. Scheduled jobs, WebSockets and the warnings
+BoxExpress prints (a full session store, a stalled job) are announced
+too — see [Lifecycle events](lifecycle-events.md).

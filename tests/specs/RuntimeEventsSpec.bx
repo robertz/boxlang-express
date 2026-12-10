@@ -1,0 +1,262 @@
+/**
+ * The interception points outside the request cycle: scheduled jobs,
+ * WebSockets and warnings, plus the streamed / timedOut flags on
+ * onExpressRequestEnd. Listeners are registered once and only record
+ * while this spec switches them on (see LifecycleEventsSpec).
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function beforeAll() {
+		variables.events = createObject( "java", "java.util.concurrent.CopyOnWriteArrayList" ).init()
+		variables.recording = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( true )
+		variables.throwing = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( false )
+		for ( var point in [
+			"onExpressRequestEnd",
+			"onExpressJobStart", "onExpressJobError", "onExpressJobEnd",
+			"onExpressSocketOpen", "onExpressSocketError", "onExpressSocketClose",
+			"onExpressWarning"
+		] ) {
+			_listen( point, variables.events, variables.recording, variables.throwing )
+		}
+
+		variables.testPort = 4973
+		variables.liveApp = new "../../models/BoxExpress"()
+		variables.liveApp.set( "log", false )
+		variables.liveApp.ws( "/echo", ( connection ) => {
+			connection.onMessage( ( text ) => {
+				if ( text == "boom" ) {
+					throw( message = "message handler blew up" )
+				}
+				connection.send( "echo:" & text )
+			} )
+		} )
+		variables.liveApp.ws( "/refuses", ( connection ) => {
+			throw( message = "connect handler blew up" )
+		} )
+		variables.liveApp.listen( port = variables.testPort, options = { block: false } )
+	}
+
+	function afterAll() {
+		variables.recording.set( false )
+		variables.throwing.set( false )
+		variables.liveApp.close()
+	}
+
+	private function _listen( point, events, recording, throwing ) {
+		boxRegisterInterceptor( ( data ) => {
+			if ( recording.get() ) {
+				events.add( { point: point, data: data } )
+			}
+			if ( throwing.get() ) {
+				throw( message = "listener blew up in #point#" )
+			}
+		}, point )
+	}
+
+	private function _of( point ) {
+		var found = []
+		for ( var entry in variables.events ) {
+			if ( entry.point == point ) {
+				found.append( entry.data )
+			}
+		}
+		return found
+	}
+
+	private function _points( prefix ) {
+		var names = []
+		for ( var entry in variables.events ) {
+			if ( entry.point.startsWith( prefix ) ) {
+				names.append( entry.point )
+			}
+		}
+		return names
+	}
+
+	private function _waitFor( point, count = 1 ) {
+		for ( var i = 1; i <= 150 && _of( point ).len() < count; i++ ) {
+			sleep( 20 )
+		}
+	}
+
+	function run() {
+
+		describe( "Runtime events", function() {
+
+			beforeEach( function() {
+				variables.events.clear()
+				variables.throwing.set( false )
+			} )
+
+			describe( "scheduled jobs", function() {
+
+				it( "announces the start and end of a run, with the job's name", function() {
+					var app = new "../../models/BoxExpress"()
+					app.schedule( 60000, function() { sleep( 5 ) }, { name: "tidy", immediate: true } )
+					_waitFor( "onExpressJobEnd" )
+					app.close()
+
+					var ends = _of( "onExpressJobEnd" )
+					expect( _points( "onExpressJob" ) ).toBe( [ "onExpressJobStart", "onExpressJobEnd" ] )
+					expect( _of( "onExpressJobStart" )[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "name" ] )
+					expect( _of( "onExpressJobStart" )[ 1 ].name ).toBe( "tidy" )
+					expect( ends[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "durationMs", "failed", "name" ] )
+					expect( ends[ 1 ].name ).toBe( "tidy" )
+					expect( ends[ 1 ].failed ).toBeFalse()
+					expect( ends[ 1 ].durationMs ).toBeGTE( 5 )
+				} )
+
+				it( "announces a run that throws as an error, then a failed end", function() {
+					var app = new "../../models/BoxExpress"()
+					app.schedule( 60000, function() { throw( message = "job blew up", type = "Spec.Job" ) }, { name: "breaks", immediate: true } )
+					_waitFor( "onExpressJobEnd" )
+					app.close()
+
+					var errors = _of( "onExpressJobError" )
+					expect( _points( "onExpressJob" ) ).toBe( [ "onExpressJobStart", "onExpressJobError", "onExpressJobEnd" ] )
+					expect( errors[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "exception", "name" ] )
+					expect( errors[ 1 ].name ).toBe( "breaks" )
+					expect( errors[ 1 ].exception.message ).toBe( "job blew up" )
+					expect( errors[ 1 ].exception.type ).toBe( "Spec.Job" )
+					expect( _of( "onExpressJobEnd" )[ 1 ].failed ).toBeTrue()
+				} )
+
+				it( "keeps running the job while a listener throws", function() {
+					var runs = createObject( "java", "java.util.concurrent.atomic.AtomicInteger" ).init( 0 )
+					var app = new "../../models/BoxExpress"()
+					variables.throwing.set( true )
+					app.schedule( 30, function() { runs.incrementAndGet() }, { name: "steady", immediate: true } )
+					for ( var i = 1; i <= 150 && runs.get() < 3; i++ ) {
+						sleep( 20 )
+					}
+					app.close()
+					variables.throwing.set( false )
+
+					expect( runs.get() ).toBeGTE( 3 )
+				} )
+
+			} )
+
+			describe( "onExpressRequestEnd flags", function() {
+
+				it( "marks a server-sent event stream as streamed", function() {
+					var app = new "../../models/BoxExpress"()
+					app.get( "/stream", ( req, res ) => res.sse( ( emitter ) => emitter.send( "tick" ) ) )
+					app.get( "/plain", ( req, res ) => res.send( "ok" ) )
+
+					app.inject( "/stream" )
+					app.inject( "/plain" )
+					var ends = _of( "onExpressRequestEnd" )
+
+					expect( ends[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "durationMs", "method", "path", "route", "status", "streamed", "timedOut" ] )
+					expect( ends[ 1 ].streamed ).toBeTrue()
+					expect( ends[ 2 ].streamed ).toBeFalse()
+					expect( ends[ 2 ].timedOut ).toBeFalse()
+				} )
+
+				it( "marks a request the timeout answered as timedOut", function() {
+					var app = new "../../models/BoxExpress"()
+					app.set( "requestTimeoutMs", 50 )
+					app.get( "/hang", ( req, res ) => {
+						sleep( 2000 )
+						res.send( "late" )
+					} )
+
+					var res = app.inject( "/hang" )
+					var ends = _of( "onExpressRequestEnd" )
+
+					expect( res.statusCode ).toBe( 503 )
+					expect( ends[ 1 ].status ).toBe( 503 )
+					expect( ends[ 1 ].timedOut ).toBeTrue()
+				} )
+
+			} )
+
+			describe( "WebSockets", function() {
+
+				it( "announces a connection opening and closing, with its route and duration", function() {
+					var client = new "../helpers/WebSocketTestClient"()
+					client.connect( "localhost", variables.testPort, "/echo?token=secret" )
+					client.sendText( "hello" )
+					expect( client.readTextFrame() ).toBe( "echo:hello" )
+					client.close()
+					_waitFor( "onExpressSocketClose" )
+
+					var closes = _of( "onExpressSocketClose" )
+					expect( _points( "onExpressSocket" ) ).toBe( [ "onExpressSocketOpen", "onExpressSocketClose" ] )
+					expect( _of( "onExpressSocketOpen" )[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "path" ] )
+					expect( _of( "onExpressSocketOpen" )[ 1 ].path ).toBe( "/echo" )
+					expect( closes[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "code", "durationMs", "path" ] )
+					expect( closes[ 1 ].path ).toBe( "/echo" )
+					expect( closes[ 1 ].durationMs ).toBeGTE( 0 )
+				} )
+
+				it( "announces a message callback that throws, and keeps the socket open", function() {
+					var client = new "../helpers/WebSocketTestClient"()
+					client.connect( "localhost", variables.testPort, "/echo" )
+					client.sendText( "boom" )
+					_waitFor( "onExpressSocketError" )
+					client.sendText( "still here" )
+					var reply = client.readTextFrame()
+					client.close()
+					_waitFor( "onExpressSocketClose" )
+
+					var errors = _of( "onExpressSocketError" )
+					expect( errors.len() ).toBe( 1 )
+					expect( errors[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "exception", "path" ] )
+					expect( errors[ 1 ].path ).toBe( "/echo" )
+					expect( errors[ 1 ].exception.message ).toBe( "message handler blew up" )
+					expect( reply ).toBe( "echo:still here" )
+				} )
+
+				it( "announces a connect handler that throws", function() {
+					var client = new "../helpers/WebSocketTestClient"()
+					client.connect( "localhost", variables.testPort, "/refuses" )
+					_waitFor( "onExpressSocketError" )
+					client.close()
+					_waitFor( "onExpressSocketClose" )
+
+					var errors = _of( "onExpressSocketError" )
+					expect( errors.len() ).toBe( 1 )
+					expect( errors[ 1 ].path ).toBe( "/refuses" )
+					expect( errors[ 1 ].exception.message ).toBe( "connect handler blew up" )
+				} )
+
+			} )
+
+			describe( "warnings", function() {
+
+				it( "announces what BoxExpress would otherwise only print", function() {
+					var app = new "../../models/BoxExpress"()
+					app.health( { checks: { db: () => { throw( message = "db is down" ) } } } )
+
+					var res = app.inject( "/health/ready" )
+					var warnings = _of( "onExpressWarning" )
+
+					expect( res.statusCode ).toBe( 503 )
+					expect( warnings.len() ).toBe( 1 )
+					expect( warnings[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "message", "source" ] )
+					expect( warnings[ 1 ].source ).toBe( "health" )
+					expect( warnings[ 1 ].message ).toBe( "health check 'db' threw: db is down" )
+				} )
+
+				it( "answers the same while a listener throws", function() {
+					var app = new "../../models/BoxExpress"()
+					app.health( { checks: { db: () => { throw( message = "db is down" ) } } } )
+					var quiet = app.inject( "/health/ready" )
+
+					variables.throwing.set( true )
+					var loud = app.inject( "/health/ready" )
+					variables.throwing.set( false )
+
+					expect( loud.statusCode ).toBe( quiet.statusCode )
+					expect( loud.body ).toBe( quiet.body )
+				} )
+
+			} )
+
+		} )
+
+	}
+
+}

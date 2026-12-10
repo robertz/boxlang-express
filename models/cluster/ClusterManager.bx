@@ -174,7 +174,7 @@ class {
 			try {
 				variables.peerConnections[ peerName ].sendText( envelope )
 			} catch ( any e ) {
-				println( "[ClusterManager] relay to '" & peerName & "' failed: " & e.message )
+				new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] relay to '" & peerName & "' failed: " & e.message )
 			}
 		}
 	}
@@ -219,7 +219,7 @@ class {
 			// handling (timeout/unresolved-host/connect-refused are all
 			// just logged, never left to break the reconciliation loop
 			// for every other peer).
-			println( "[ClusterManager] failed to connect to peer '" & peerName & "': " & e.message )
+			new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] failed to connect to peer '" & peerName & "': " & e.message )
 		}
 	}
 
@@ -396,7 +396,7 @@ class {
 			try {
 				entry.presence = variables.presenceProvider()
 			} catch ( any e ) {
-				println( "[ClusterManager] presence provider threw: " & e.message )
+				new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] presence provider threw: " & e.message )
 			}
 		}
 		_cacheProvider().set( _peerKey( variables.myPeerName ), entry, _entryTtlSeconds() )
@@ -489,7 +489,7 @@ class {
 				if ( strict ) {
 					rethrow
 				}
-				println( "[ClusterManager] transient error reading peer key, skipping this pass: " & e.message )
+				new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] transient error reading peer key, skipping this pass: " & e.message )
 			}
 		}
 
@@ -584,7 +584,7 @@ class {
 			// above, against the one key every instance in the cluster
 			// reads and writes. Fail safe: a transient error here must
 			// never read as "I'm definitely the manager".
-			println( "[ClusterManager] transient error reading/writing the manager key, treating as not-manager this round: " & e.message )
+			new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] transient error reading/writing the manager key, treating as not-manager this round: " & e.message )
 		}
 		variables.lastManagerSeen = result
 		variables.electionChecked = true
@@ -598,7 +598,7 @@ class {
 
 		if ( len( currentManager ) && compare( currentManager, variables.myPeerName ) == 0 ) {
 			if ( !_ownHeartbeatIsFresh() ) {
-				println( "[ClusterManager] this instance holds the manager key but its own heartbeat is stale — not acting as manager until it heartbeats again" )
+				new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] this instance holds the manager key but its own heartbeat is stale — not acting as manager until it heartbeats again" )
 				return ""
 			}
 			return variables.myPeerName
@@ -651,7 +651,7 @@ class {
 				provider.set( variables.MANAGER_KEY, variables.myPeerName, _entryTtlSeconds() )
 			}
 		} catch ( any e ) {
-			println( "[ClusterManager] transient error renewing the manager key: " & e.message )
+			new "../LifecycleEvents"().warning( "cluster", "[ClusterManager] transient error renewing the manager key: " & e.message )
 		}
 	}
 

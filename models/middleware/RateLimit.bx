@@ -116,7 +116,7 @@ class {
 			if ( variables.entries.size() >= maxKeys ) {
 				if ( now - variables.lastFullWarningMs > 60000 ) {
 					variables.lastFullWarningMs = now
-					println( "[BoxExpress] rate limiter is tracking its maximum of #maxKeys# keys — new keys share one counter until some expire. Raise maxKeys, or use a cache-backed store." )
+					new "../LifecycleEvents"().warning( "rate-limit", "[BoxExpress] rate limiter is tracking its maximum of #maxKeys# keys — new keys share one counter until some expire. Raise maxKeys, or use a cache-backed store." )
 				}
 				key = variables.OVERFLOW_KEY
 			}

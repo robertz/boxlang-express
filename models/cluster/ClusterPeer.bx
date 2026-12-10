@@ -70,7 +70,7 @@ class {
 			try {
 				variables.onMessage( data.toString() )
 			} catch ( any e ) {
-				println( "[ClusterPeer] onMessage for '" & variables.peerName & "' threw: " & e.message )
+				new "../LifecycleEvents"().warning( "cluster", "[ClusterPeer] onMessage for '" & variables.peerName & "' threw: " & e.message )
 			}
 		}
 		return createObject( "java", "java.util.concurrent.CompletableFuture" ).completedFuture( javacast( "null", "" ) )
@@ -82,7 +82,7 @@ class {
 	}
 
 	function onError( webSocket, error ) {
-		println( "[ClusterPeer] connection to '" & variables.peerName & "' errored: " & error.getMessage() )
+		new "../LifecycleEvents"().warning( "cluster", "[ClusterPeer] connection to '" & variables.peerName & "' errored: " & error.getMessage() )
 		variables.webSocket = javacast( "null", "" )
 	}
 

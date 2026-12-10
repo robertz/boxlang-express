@@ -65,7 +65,7 @@ class {
 					message = variables.label & ": " & problem & ( variables.requireDurable ? " (requireDurable is set)" : "" )
 				)
 			}
-			println( "[BoxExpress] " & variables.label & ": " & problem & ( variables.mode == "local" ? " — using an in-memory fallback for this process only." : "." ) )
+			new "../LifecycleEvents"().warning( "cache", "[BoxExpress] " & variables.label & ": " & problem & ( variables.mode == "local" ? " — using an in-memory fallback for this process only." : "." ) )
 		}
 
 		return this
@@ -133,7 +133,7 @@ class {
 		var now = createObject( "java", "java.lang.System" ).currentTimeMillis()
 		if ( now - variables.lastFailureLogMs > 30000 ) {
 			variables.lastFailureLogMs = now
-			println( "[BoxExpress] " & variables.label & ": cache '" & variables.cacheName & "' failed (" & error.message & ") — using the in-memory fallback for now." )
+			new "../LifecycleEvents"().warning( "cache", "[BoxExpress] " & variables.label & ": cache '" & variables.cacheName & "' failed (" & error.message & ") — using the in-memory fallback for now." )
 		}
 	}
 

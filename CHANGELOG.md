@@ -1,5 +1,26 @@
 # Changelog
 
+**0.2.33**
+- **More lifecycle events** (`models/LifecycleEvents.bx`,
+  [docs](docs/lifecycle-events.md)). All are skipped before their data
+  is built while nobody listens, and a listener that throws is logged and
+  changes nothing.
+  - Scheduled jobs: `onExpressJobStart` `{ name }`, `onExpressJobError`
+    `{ name, exception }` and `onExpressJobEnd`
+    `{ name, durationMs, failed }` for each run of an `app.schedule()`
+    job. BoxLang's own scheduler points never fired for these.
+  - WebSockets: `onExpressSocketOpen` `{ path }`, `onExpressSocketError`
+    `{ path, exception }` for a handler or message callback that throws,
+    and `onExpressSocketClose` `{ path, code, durationMs }`. Messages are
+    not announced.
+  - `onExpressWarning` `{ source, message }` for what BoxExpress
+    otherwise only prints: a full session store, a rate limiter out of
+    keys, a stalled job, a failing cache, cluster and STOMP errors, a
+    health check or metrics source that threw.
+  - `onExpressRequestEnd` gains `streamed` (`true` for an SSE stream,
+    whose duration is how long the client stayed) and `timedOut` (`true`
+    when the request timeout sent the `503`).
+
 **0.2.32**
 - **Fixed: `transaction {}` leaked into every concurrent request**
   (`models/IsolatedContext.bx`). All requests ran under the BoxLang

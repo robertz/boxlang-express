@@ -206,7 +206,7 @@ class {
 		try {
 			return variables.authorizeFn( login, destination, access, connection, _metadataFor( connectionId ) ) ? true : false
 		} catch ( any e ) {
-			println( "[Stomp] authorize() threw for '" & destination & "': " & e.message )
+			new "../LifecycleEvents"().warning( "stomp", "[Stomp] authorize() threw for '" & destination & "': " & e.message )
 			return false
 		}
 	}
@@ -463,7 +463,7 @@ class {
 								try {
 									action()
 								} catch ( any e ) {
-									println( "[Stomp] error running a buffered transaction frame: " & e.message )
+									new "../LifecycleEvents"().warning( "stomp", "[Stomp] error running a buffered transaction frame: " & e.message )
 									stomp._sendError( connection, "Internal server error", receiptId )
 								}
 							}
@@ -494,7 +494,7 @@ class {
 						}
 					}
 				} catch ( any e ) {
-					println( "[Stomp] error handling " & frame.getCommand() & " frame: " & e.message )
+					new "../LifecycleEvents"().warning( "stomp", "[Stomp] error handling " & frame.getCommand() & " frame: " & e.message )
 					stomp._sendError( connection, "Internal server error", receiptId )
 				}
 			}
@@ -579,7 +579,7 @@ class {
 			try {
 				authenticated = variables.authenticateFn( login, passcode, host, connection, connectionMetadata )
 			} catch ( any e ) {
-				println( "[Stomp] authenticate() threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] authenticate() threw: " & e.message )
 			}
 			if ( !authenticated ) {
 				_sendError( connection, "Authentication failed", frame.getHeader( "receipt", "" ), true )
@@ -846,7 +846,7 @@ class {
 			try {
 				hookResult = variables.onSendFn( destination, body, extraHeaders, connection, _metadataFor( connectionId ) )
 			} catch ( any e ) {
-				println( "[Stomp] onSend() threw for '" & destination & "': " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] onSend() threw for '" & destination & "': " & e.message )
 				_sendError( connection, "Internal server error", frame.getHeader( "receipt", "" ) )
 				return false
 			}
@@ -1064,7 +1064,7 @@ class {
 				try {
 					future.get()
 				} catch ( any e ) {
-					println( "[Stomp] fan-out write failed: " & e.message )
+					new "../LifecycleEvents"().warning( "stomp", "[Stomp] fan-out write failed: " & e.message )
 				}
 			}
 		}
@@ -1092,7 +1092,7 @@ class {
 				// wrapper around WebSocket callbacks (see BoxWebSocketListener.java),
 				// logged the same way HttpBridge.bx logs its own caught
 				// dispatch errors rather than silently swallowed.
-				println( "[Stomp] listener for '" & destination & "' threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] listener for '" & destination & "' threw: " & e.message )
 			}
 		}
 		variables.deliveredCount.addAndGet( javacast( "long", outgoing.len() ) )
@@ -1239,7 +1239,7 @@ class {
 			try {
 				variables.onConnectFn( login, connection, connectionMetadata, connectionId )
 			} catch ( any e ) {
-				println( "[Stomp] onConnect() threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] onConnect() threw: " & e.message )
 			}
 		}
 	}
@@ -1249,7 +1249,7 @@ class {
 			try {
 				variables.onDisconnectFn( login, connectionMetadata, connectionId )
 			} catch ( any e ) {
-				println( "[Stomp] onDisconnect() threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] onDisconnect() threw: " & e.message )
 			}
 		}
 	}
@@ -1259,7 +1259,7 @@ class {
 			try {
 				variables.onSubscribeFn( login, destination, subscriptionId, connection, connectionMetadata )
 			} catch ( any e ) {
-				println( "[Stomp] onSubscribe() threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] onSubscribe() threw: " & e.message )
 			}
 		}
 	}
@@ -1269,7 +1269,7 @@ class {
 			try {
 				variables.onUnsubscribeFn( login, destination, subscriptionId, connectionMetadata )
 			} catch ( any e ) {
-				println( "[Stomp] onUnsubscribe() threw: " & e.message )
+				new "../LifecycleEvents"().warning( "stomp", "[Stomp] onUnsubscribe() threw: " & e.message )
 			}
 		}
 	}

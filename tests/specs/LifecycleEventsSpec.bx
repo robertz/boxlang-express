@@ -186,7 +186,7 @@ class extends="testbox.system.BaseSpec" {
 					expect( starts[ 1 ].path ).toBe( "/feeds/42" )
 					expect( starts[ 1 ].req.originalUrl ).toBe( "/feeds/42?x=1" )
 					expect( isDate( starts[ 1 ].startedAt ) ).toBeTrue()
-					expect( ends[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "durationMs", "method", "path", "route", "status" ] )
+					expect( ends[ 1 ].keyArray().sort( "textnocase" ) ).toBe( [ "durationMs", "method", "path", "route", "status", "streamed", "timedOut" ] )
 					expect( ends[ 1 ].method ).toBe( "GET" )
 					expect( ends[ 1 ].path ).toBe( "/feeds/42" )
 					expect( ends[ 1 ].route ).toBe( "GET /feeds/:id" )

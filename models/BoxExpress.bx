@@ -556,7 +556,7 @@ class {
 						failed.append( checkName )
 					}
 				} catch ( any e ) {
-					println( "[BoxExpress] health check '" & checkName & "' threw: " & e.message )
+					LifecycleEvents::warning( "health", "[BoxExpress] health check '" & checkName & "' threw: " & e.message )
 					failed.append( checkName )
 				}
 			}
@@ -785,7 +785,7 @@ class {
 			try {
 				out.append( producer.getMetrics(), true )
 			} catch ( any e ) {
-				println( "[BoxExpress] a metrics source failed and was skipped: " & e.message )
+				LifecycleEvents::warning( "metrics", "[BoxExpress] a metrics source failed and was skipped: " & e.message )
 			}
 		}
 		return out
