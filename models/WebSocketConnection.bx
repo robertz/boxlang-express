@@ -14,25 +14,30 @@
  */
 class {
 
-	function init( channel, headers = {} ) {
+	/**
+	 * options.sendQueueMax (default 1000) is how many messages may wait for
+	 * the writer before the peer is dropped as too slow; options.sendTimeoutMs
+	 * (default 5000) is how long one write may stay in flight before the
+	 * peer is dropped as wedged. Set app-wide with wsSendQueueMax and
+	 * wsSendTimeoutMs.
+	 */
+	function init( channel, headers = {}, options = {} ) {
 		variables.channel = channel
-		variables.closed = false
+		variables.closed = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( false )
+		variables.closeNotified = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( false )
 		variables.messageCallback = javacast( "null", "" )
 		variables.closeCallback = javacast( "null", "" )
 		variables.binaryCallback = javacast( "null", "" )
-		variables.closeNotified = false
 		variables.finalizer = javacast( "null", "" )
-		variables.lockName = "WebSocketConnection-" & createUUID()
-		// send()'s actual blocking write has no timeout of its own —
-		// confirmed directly that a peer which vanishes mid-write can hang
-		// sendTextBlocking() forever, with nothing bounding it but the
-		// lock's own 5s ACQUISITION timeout below (which only protects a
-		// second caller waiting to get in, not the first caller already
-		// inside doing the write). Running the write on its own thread and
-		// bounding the WAIT for it lets a caller give up and move on even
-		// when the underlying write itself never will — see send()'s own
-		// docblock for the full reasoning.
-		variables.sendExecutor = createObject( "java", "java.util.concurrent.Executors" ).newVirtualThreadPerTaskExecutor()
+		variables.sendQueueMax = options.sendQueueMax ?: 1000
+		variables.sendTimeoutMs = options.sendTimeoutMs ?: 5000
+		// Unbounded on purpose: send() enforces sendQueueMax itself, so the
+		// close and stop markers below always fit.
+		variables.outbound = createObject( "java", "java.util.concurrent.LinkedBlockingQueue" ).init()
+		// When the write now in flight began (0 = none), for send()'s stall check.
+		variables.writeStartedMs = createObject( "java", "java.util.concurrent.atomic.AtomicLong" ).init( 0 )
+		variables.writerStarted = createObject( "java", "java.util.concurrent.atomic.AtomicBoolean" ).init( false )
+		variables.writerDone = createObject( "java", "java.util.concurrent.CountDownLatch" ).init( 1 )
 		this.headers = headers
 		this.cookies = _parseCookies( headers[ "Cookie" ] ?: "" )
 		return this
@@ -78,27 +83,28 @@ class {
 	}
 
 	/**
-	 * Sends one text message. Complex data is JSON-serialized, matching
-	 * SseEmitter.send()'s existing convention. No-ops once the connection
-	 * is closed rather than throwing — same posture as SseEmitter, since a
-	 * caller broadcasting to many connections shouldn't have one already-
-	 * closed one blow up the whole loop.
+	 * Queues one text message and returns at once. Complex data is
+	 * JSON-serialized, matching SseEmitter.send()'s existing convention.
+	 * No-ops once the connection is closed rather than throwing — same
+	 * posture as SseEmitter, since a caller broadcasting to many
+	 * connections shouldn't have one already-closed one blow up the whole
+	 * loop.
 	 *
-	 * The actual write runs on variables.sendExecutor (its own thread), and
-	 * this waits on it with a hard 5s timeout — undertow's
-	 * sendTextBlocking() has no timeout of its own, and has been observed
-	 * directly to hang indefinitely against a peer that vanishes mid-write
-	 * (the socket write never completes and never errors). Bounding only
-	 * the WAIT (not the write itself — a blocked native I/O call can't be
-	 * force-killed) means a caller can never be stuck here forever, even
-	 * though the abandoned write keeps its own thread alive in the
-	 * background until the OS eventually notices the peer is gone.
+	 * One writer thread per connection does the actual writes, in the order
+	 * they were queued. undertow's sendTextBlocking() has no timeout of its
+	 * own, and has been observed directly to hang indefinitely against a
+	 * peer that vanishes mid-write (the socket write never completes and
+	 * never errors) — so only that writer is ever stuck on it, never the
+	 * caller. A peer is dropped (onClose with 1006) when a write has been
+	 * in flight longer than sendTimeoutMs, noticed on the next send(), or
+	 * when more than sendQueueMax messages are waiting. There is no
+	 * backpressure: a caller that outruns a client loses that client.
 	 */
 	function send( data ) {
 		if ( isBinary( data ) ) {
 			return sendBinary( data )
 		}
-		return _write( isSimpleValue( data ) ? toString( data ) : JSONSerialize( data ), false )
+		return _enqueue( isSimpleValue( data ) ? toString( data ) : JSONSerialize( data ), false )
 	}
 
 	/**
@@ -109,56 +115,111 @@ class {
 		if ( !isBinary( bytes ) ) {
 			throw( type = "BoxExpress.InvalidArgument", message = "sendBinary() takes binary data (a byte[]); use send() for text" )
 		}
-		return _write( bytes, true )
+		return _enqueue( bytes, true )
 	}
 
-	function _write( payload, asBinary ) {
-		if ( variables.closed ) {
+	function _enqueue( payload, asBinary ) {
+		if ( variables.closed.get() ) {
 			return this
 		}
-		var sendFailed = false
-		lock name="#variables.lockName#" type="exclusive" timeout="5" {
-			if ( !variables.closed ) {
-				try {
-					var future = variables.sendExecutor.submit( createDynamicProxy(
-						new ThreadRunnable( function() {
-							var webSockets = createObject( "java", "io.undertow.websockets.core.WebSockets" )
-							if ( asBinary ) {
-								webSockets.sendBinaryBlocking( createObject( "java", "java.nio.ByteBuffer" ).wrap( payload ), variables.channel )
-							} else {
-								webSockets.sendTextBlocking( payload, variables.channel )
-							}
-						} ),
-						[ "java.lang.Runnable" ]
-					) )
-					future.get( javacast( "long", 5 ), createObject( "java", "java.util.concurrent.TimeUnit" ).SECONDS )
-				} catch ( any e ) {
-					sendFailed = true
-				}
-			}
+		var writeStarted = variables.writeStartedMs.get()
+		if ( writeStarted > 0 && _nowMs() - writeStarted > variables.sendTimeoutMs ) {
+			_abort( "send timed out" )
+			return this
 		}
-		// A write that failed or timed out means the peer is gone or wedged.
-		// Tear the connection down properly (outside the lock) so the app's
-		// onClose cleanup runs, instead of leaving a zombie that every later
-		// send() has to wait out or skip.
-		if ( sendFailed ) {
-			_abort( "send failed or timed out" )
+		if ( variables.outbound.size() >= variables.sendQueueMax ) {
+			_abort( "send queue full" )
+			return this
 		}
+		variables.outbound.offer( { kind: asBinary ? "binary" : "text", payload: payload } )
+		_startWriter()
 		return this
 	}
 
-	function close() {
-		if ( !variables.closed ) {
-			lock name="#variables.lockName#" type="exclusive" timeout="5" {
-				if ( !variables.closed ) {
-					variables.closed = true
-					variables.sendExecutor.shutdown()
+	function _startWriter() {
+		if ( !variables.writerStarted.compareAndSet( false, true ) ) {
+			return
+		}
+		var self = this
+		createObject( "java", "java.lang.Thread" ).startVirtualThread( createDynamicProxy(
+			new ThreadRunnable( function() {
+				self._writeLoop()
+			} ),
+			[ "java.lang.Runnable" ]
+		) )
+	}
+
+	/**
+	 * The connection's writer thread: the only place a frame is written.
+	 */
+	function _writeLoop() {
+		var webSockets = createObject( "java", "io.undertow.websockets.core.WebSockets" )
+		try {
+			while ( true ) {
+				var item = variables.outbound.take()
+				if ( item.kind == "stop" ) {
+					return
+				}
+				if ( item.kind == "close" ) {
 					try {
 						variables.channel.sendClose()
 					} catch ( any e ) {
 					}
+					return
+				}
+				variables.writeStartedMs.set( _nowMs() )
+				try {
+					if ( item.kind == "binary" ) {
+						webSockets.sendBinaryBlocking( createObject( "java", "java.nio.ByteBuffer" ).wrap( item.payload ), variables.channel )
+					} else {
+						webSockets.sendTextBlocking( item.payload, variables.channel )
+					}
+				} catch ( any e ) {
+					// The peer is gone. Tear the connection down properly so the
+					// app's onClose cleanup runs; close the channel directly too,
+					// since _abort() does nothing after a local close().
+					_abort( "send failed" )
+					try {
+						variables.channel.close()
+					} catch ( any closeError ) {
+					}
+					return
+				} finally {
+					variables.writeStartedMs.set( 0 )
 				}
 			}
+		} finally {
+			variables.writerDone.countDown()
+		}
+	}
+
+	function _stopWriter() {
+		variables.outbound.clear()
+		variables.outbound.offer( { kind: "stop" } )
+	}
+
+	function _nowMs() {
+		return createObject( "java", "java.lang.System" ).currentTimeMillis()
+	}
+
+	/**
+	 * Returns at once: whatever is already queued is written first, then
+	 * the close frame. A peer too wedged to take them within sendTimeoutMs
+	 * has its channel closed outright.
+	 */
+	function close() {
+		if ( variables.closed.compareAndSet( false, true ) ) {
+			variables.outbound.offer( { kind: "close" } )
+			_startWriter()
+			var self = this
+			createObject( "java", "java.lang.Thread" ).startVirtualThread( createDynamicProxy(
+				new ThreadRunnable( function() {
+					if ( !self._awaitFlushed( variables.sendTimeoutMs ) ) {
+						self._forceClose()
+					}
+				} ),
+				[ "java.lang.Runnable" ]
+			) )
 		}
 		// A locally initiated close never gets an onCloseMessage back that
 		// _dispatchClose() would act on (it sees closed == true and returns), so
@@ -170,19 +231,33 @@ class {
 	}
 
 	/**
-	 * Forcibly drops a connection whose peer stopped responding, then runs
-	 * the normal close notification.
+	 * Waits for the writer to finish what was queued before a close().
+	 * True if it did.
 	 */
-	function _abort( reason ) {
-		if ( variables.closed ) {
-			return
+	function _awaitFlushed( timeoutMs ) {
+		if ( !variables.writerStarted.get() ) {
+			return true
 		}
-		variables.closed = true
-		variables.sendExecutor.shutdown()
+		return variables.writerDone.await( javacast( "long", timeoutMs ), createObject( "java", "java.util.concurrent.TimeUnit" ).MILLISECONDS )
+	}
+
+	function _forceClose() {
+		_stopWriter()
 		try {
 			variables.channel.close()
 		} catch ( any e ) {
 		}
+	}
+
+	/**
+	 * Forcibly drops a connection whose peer stopped responding, then runs
+	 * the normal close notification.
+	 */
+	function _abort( reason ) {
+		if ( !variables.closed.compareAndSet( false, true ) ) {
+			return
+		}
+		_forceClose()
 		_notifyClose( 1006, reason )
 	}
 
@@ -210,10 +285,9 @@ class {
 	}
 
 	function _notifyClose( code, reason ) {
-		if ( variables.closeNotified ) {
+		if ( !variables.closeNotified.compareAndSet( false, true ) ) {
 			return
 		}
-		variables.closeNotified = true
 		if ( !isNull( variables.openedNs ) ) {
 			LifecycleEvents::socketClose( variables.path, code, createObject( "java", "java.lang.System" ).nanoTime() - variables.openedNs )
 		}
@@ -226,7 +300,7 @@ class {
 	}
 
 	function isClosed() {
-		return variables.closed
+		return variables.closed.get()
 	}
 
 	/**
@@ -271,8 +345,9 @@ class {
 	 * cleanup it does, e.g. Stomp.bx's per-connection registry teardown) more than once.
 	 */
 	function _dispatchClose( code, reason ) {
-		variables.closed = true
-		variables.sendExecutor.shutdown()
+		if ( variables.closed.compareAndSet( false, true ) ) {
+			_stopWriter()
+		}
 		var self = this
 		var closeCode = arguments.code
 		var closeReason = arguments.reason

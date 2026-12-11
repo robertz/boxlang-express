@@ -44,7 +44,8 @@ class {
 	 * already defined and this single-threaded resolution is the only one
 	 * that will ever happen.
 	 */
-	function init( wsRoutes, maxMessageSize = 1048576, idleTimeoutMs = 0, requestKey = "" ) {
+	function init( wsRoutes, maxMessageSize = 1048576, idleTimeoutMs = 0, requestKey = "", connectionOptions = {} ) {
+		variables.connectionOptions = connectionOptions
 		variables.wsRoutes = wsRoutes
 		// Where WsUpgradeMiddleware leaves the upgrade's Request for a route
 		// registered with { use: [...] }.
@@ -83,12 +84,17 @@ class {
 	}
 
 	function closeAll() {
-		var closed = 0
-		for ( var connection in variables.openConnections.values().toArray() ) {
+		var closing = variables.openConnections.values().toArray()
+		for ( var connection in closing ) {
 			connection.close()
-			closed++
 		}
-		return closed
+		// close() only queues the close frame; give the writers a moment to
+		// send what was queued before the server goes away under them.
+		var deadline = getTickCount() + 2000
+		for ( var connection in closing ) {
+			connection._awaitFlushed( max( 0, deadline - getTickCount() ) )
+		}
+		return closing.len()
 	}
 
 	function onConnect( exchange, channel ) {
@@ -105,7 +111,7 @@ class {
 			return
 		}
 
-		var connection = new "../WebSocketConnection"( channel, _extractHeaders( exchange ) )
+		var connection = new "../WebSocketConnection"( channel, _extractHeaders( exchange ), variables.connectionOptions )
 		// "" unless the route ran middleware — see WsUpgradeMiddleware.bx.
 		var upgradeRequest = ""
 		if ( !isSimpleValue( variables.requestKey ) ) {

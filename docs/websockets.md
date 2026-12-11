@@ -42,14 +42,23 @@ Like `res.sse()`'s `emitter`, a `connection` is a plain object — stash it
 somewhere shared to push to it from a completely different route later
 (a chat broadcast, a live update triggered by an unrelated `POST`).
 `send()`/`close()` are safe to call from another thread than the one that
-opened the connection, funneled through a per-connection lock so
-concurrent writers can't interleave and corrupt a frame — same fix, same
-reasoning as `SseEmitter`'s. `send()` bounds its underlying blocking
-write with a hard 5s timeout — a peer that vanishes mid-write (network
-drop, abrupt client close) can't hang the caller, or pin the lock out
-from under any other thread also trying to send on that connection, for
-longer than that. A write that fails or times out closes the connection
-and fires its `onClose` callback, so the app's cleanup runs. The `app.ws()` callback itself also runs on its own
+opened the connection, and neither waits on the client. `send()` puts the
+message on the connection's own queue and returns; one writer thread per
+connection sends them in the order they were queued, so concurrent
+senders can't interleave and corrupt a frame. `close()` is queued the
+same way, so messages sent just before it still go out first.
+
+Because `send()` never waits, it applies no backpressure: a client that
+reads slower than the app sends is dropped, not waited for. A connection
+is closed with a `1006`, and its `onClose` callback fired, when
+
+- a write fails,
+- one write has been in flight longer than `wsSendTimeoutMs` (default
+  `5000`) — a peer that vanished mid-write; this is noticed on the next
+  `send()` to that connection, or by `wsIdleTimeoutMs` below, or
+- more than `wsSendQueueMax` messages (default `1000`) are waiting.
+
+Set either with `app.set()` before `listen()`. The `app.ws()` callback itself also runs on its own
 virtual thread rather than Undertow's shared I/O pool, so a connect
 handler that blocks can't stall other connections' handshakes.
 

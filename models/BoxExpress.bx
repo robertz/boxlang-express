@@ -408,7 +408,11 @@ class {
 				variables.wsRoutes,
 				this.settings.wsMaxMessageSize ?: 1048576,
 				this.settings.wsIdleTimeoutMs ?: 0,
-				wsRequestKey
+				wsRequestKey,
+				{
+					sendQueueMax: this.settings.wsSendQueueMax ?: 1000,
+					sendTimeoutMs: this.settings.wsSendTimeoutMs ?: 5000
+				}
 			)
 			variables.wsCallbackObject = wsConnectionCallback
 			var wsCallbackProxy = createDynamicProxy( wsConnectionCallback, [ "io.undertow.websockets.WebSocketConnectionCallback" ] )

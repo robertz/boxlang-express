@@ -1,0 +1,153 @@
+/**
+ * send() queues a message for the connection's own writer thread and
+ * returns, so a peer that stops reading can never stall the caller.
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function beforeAll() {
+		variables.overflowPort = 4922
+		variables.stallPort = 4923
+
+		variables.overflowEvents = createObject( "java", "java.util.concurrent.ConcurrentHashMap" ).init()
+		variables.overflowApp = new "../../models/BoxExpress"()
+		variables.overflowApp.set( "wsSendQueueMax", 50 )
+		variables.overflowApp.ws( "/burst", ( connection ) => {
+			connection.onMessage( ( text ) => {
+				for ( var i = 1; i <= 40; i++ ) {
+					connection.send( "msg-" & i )
+				}
+			} )
+		} )
+		variables.overflowApp.ws( "/bye", ( connection ) => {
+			connection.onMessage( ( text ) => {
+				connection.send( "one" )
+				connection.send( "two" )
+				connection.close()
+			} )
+		} )
+		variables.overflowApp.ws( "/flood", ( connection ) => {
+			connection.onClose( ( code, reason ) => {
+				variables.overflowEvents.put( "closeCode", code )
+				variables.overflowEvents.put( "closeReason", reason )
+			} )
+			connection.onMessage( ( text ) => {
+				var payload = repeatString( "x", 60000 )
+				var startedAt = getTickCount()
+				for ( var i = 1; i <= 2000; i++ ) {
+					connection.send( payload )
+				}
+				variables.overflowEvents.put( "floodMs", getTickCount() - startedAt )
+			} )
+		} )
+		variables.overflowApp.listen( port = variables.overflowPort, options = { block: false } )
+
+		variables.stallEvents = createObject( "java", "java.util.concurrent.ConcurrentHashMap" ).init()
+		variables.stallApp = new "../../models/BoxExpress"()
+		variables.stallApp.set( "wsSendQueueMax", 100000 )
+		variables.stallApp.set( "wsSendTimeoutMs", 400 )
+		variables.stallApp.ws( "/flood", ( connection ) => {
+			connection.onClose( ( code, reason ) => {
+				variables.stallEvents.put( "closeCode", code )
+				variables.stallEvents.put( "closeReason", reason )
+			} )
+			connection.onMessage( ( text ) => {
+				if ( text == "poke" ) {
+					var pokeStartedAt = getTickCount()
+					connection.send( "poke" )
+					variables.stallEvents.put( "pokeMs", getTickCount() - pokeStartedAt )
+					return
+				}
+				var payload = repeatString( "x", 60000 )
+				for ( var i = 1; i <= 600; i++ ) {
+					connection.send( payload )
+				}
+				variables.stallEvents.put( "flooded", true )
+			} )
+		} )
+		variables.stallApp.listen( port = variables.stallPort, options = { block: false } )
+		sleep( 300 )
+	}
+
+	function afterAll() {
+		variables.overflowApp.close()
+		variables.stallApp.close()
+	}
+
+	function waitFor( events, key, timeoutMs ) {
+		var waited = 0
+		while ( !events.containsKey( key ) && waited < timeoutMs ) {
+			sleep( 25 )
+			waited += 25
+		}
+		return events.containsKey( key )
+	}
+
+	function run() {
+		describe( "WebSocketConnection.send() queueing", function() {
+
+			it( "delivers a burst of messages in the order they were sent", function() {
+				var client = new "../helpers/WebSocketTestClient"()
+				client.connect( "localhost", variables.overflowPort, "/burst" )
+				client.sendText( "go" )
+				var received = []
+				for ( var i = 1; i <= 40; i++ ) {
+					received.append( client.readTextFrame() )
+				}
+				client.close()
+				var expected = []
+				for ( var i = 1; i <= 40; i++ ) {
+					expected.append( "msg-" & i )
+				}
+				expect( received ).toBe( expected )
+			} )
+
+			it( "delivers messages sent just before close(), then the close frame", function() {
+				var client = new "../helpers/WebSocketTestClient"()
+				client.connect( "localhost", variables.overflowPort, "/bye" )
+				client.sendText( "go" )
+				expect( client.readTextFrame() ).toBe( "one" )
+				expect( client.readTextFrame() ).toBe( "two" )
+				expect( client.readFrame().opcode ).toBe( 8 )
+				client.close()
+			} )
+
+			it( "never blocks the caller on a peer that stopped reading, and drops it once the queue is full", function() {
+				var client = new "../helpers/WebSocketTestClient"()
+				client.connect( "localhost", variables.overflowPort, "/flood" )
+				client.sendText( "go" )
+
+				expect( waitFor( variables.overflowEvents, "floodMs", 5000 ) ).toBeTrue()
+				expect( variables.overflowEvents.get( "floodMs" ) ).toBeLT( 1500 )
+				expect( waitFor( variables.overflowEvents, "closeCode", 2000 ) ).toBeTrue()
+				expect( variables.overflowEvents.get( "closeCode" ) ).toBe( 1006 )
+				expect( variables.overflowEvents.get( "closeReason" ) ).toInclude( "queue" )
+				client.close()
+			} )
+
+			it( "drops a peer whose write has been stuck longer than wsSendTimeoutMs, on the next send()", function() {
+				var client = new "../helpers/WebSocketTestClient"()
+				client.connect( "localhost", variables.stallPort, "/flood" )
+				client.sendText( "go" )
+				expect( waitFor( variables.stallEvents, "flooded", 5000 ) ).toBeTrue()
+				expect( variables.stallEvents.containsKey( "closeCode" ) ).withContext( "not dropped before the timeout" ).toBeFalse()
+
+				// The first frames fit in the socket buffers; a write only sticks
+				// once those are full, so keep poking until one has.
+				var waited = 0
+				while ( !variables.stallEvents.containsKey( "closeCode" ) && waited < 6000 ) {
+					sleep( 300 )
+					waited += 300
+					client.sendText( "poke" )
+				}
+
+				expect( waitFor( variables.stallEvents, "closeCode", 1000 ) ).toBeTrue()
+				expect( variables.stallEvents.get( "closeCode" ) ).toBe( 1006 )
+				expect( variables.stallEvents.get( "closeReason" ) ).toInclude( "timed out" )
+				expect( variables.stallEvents.get( "pokeMs" ) ).toBeLT( 200 )
+				client.close()
+			} )
+
+		} )
+	}
+
+}

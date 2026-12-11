@@ -1,5 +1,20 @@
 # Changelog
 
+**Unreleased**
+- **WebSocket `send()` no longer waits on the client**
+  (`models/WebSocketConnection.bx`, [docs](docs/websockets.md)). It used
+  to block the caller for up to 5s on a peer that had stopped reading,
+  plus up to 5s more waiting for the connection's lock, so one dead
+  client could stall a broadcast loop. `send()`, `sendBinary()` and
+  `close()` now queue and return; one writer thread per connection sends
+  in order, and messages sent just before `close()` are still delivered.
+  - **Behaviour change:** there is no backpressure any more. A client
+    with more than `wsSendQueueMax` messages waiting (default `1000`) is
+    dropped with a `1006`, as is one whose write has been stuck longer
+    than `wsSendTimeoutMs` (default `5000`).
+  - `app.shutdown()` waits up to 2s for queued messages and close frames
+    to go out before stopping the server.
+
 **0.2.33**
 - **More lifecycle events** (`models/LifecycleEvents.bx`,
   [docs](docs/lifecycle-events.md)). All are skipped before their data
