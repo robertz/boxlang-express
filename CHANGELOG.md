@@ -1,6 +1,6 @@
 # Changelog
 
-**Unreleased**
+**0.2.34**
 - **`app.onShutdown( callback )`** ([docs](docs/health-and-shutdown.md)).
   Runs at the start of `app.shutdown()` (and so on `SIGTERM`/Ctrl-C),
   before WebSocket connections are closed, so an app can save state and
