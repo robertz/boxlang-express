@@ -21,6 +21,8 @@ class {
 		variables.reloadLock = javacast( "null", "" )
 		variables.reloadCommand = []
 		variables.shutdownHook = javacast( "null", "" )
+		variables.shutdownCallbacks = []
+		variables.shutdownCallbacksRun = false
 		variables.scheduler = javacast( "null", "" )
 		variables.clusterManager = javacast( "null", "" )
 		// Guards the lazy creation of the Scheduler and ClusterManager, so
@@ -800,6 +802,33 @@ class {
 	}
 
 	/**
+	 * Registers a callback for the start of a graceful shutdown: after the
+	 * drain delay, before new requests are refused and before WebSocket
+	 * connections are closed, so it can still send on them. Callbacks run
+	 * one after another on the thread that called shutdown(), in the order
+	 * registered, and shutdown() waits for each. One that throws is logged
+	 * and the rest still run. close() runs none of them.
+	 */
+	function onShutdown( callback ) {
+		variables.shutdownCallbacks.append( callback )
+		return this
+	}
+
+	function _runShutdownCallbacks() {
+		if ( variables.shutdownCallbacksRun ) {
+			return
+		}
+		variables.shutdownCallbacksRun = true
+		for ( var callback in variables.shutdownCallbacks ) {
+			try {
+				callback()
+			} catch ( any e ) {
+				LifecycleEvents::warning( "shutdown", "[BoxExpress] onShutdown callback threw: " & e.message )
+			}
+		}
+	}
+
+	/**
 	 * Graceful stop: readiness starts reporting 503 straight away; after
 	 * options.drainDelayMs (default 0 — set it to give a load balancer time to
 	 * notice before requests start being refused) new requests get a 503,
@@ -825,6 +854,7 @@ class {
 		if ( drainDelayMs > 0 ) {
 			sleep( drainDelayMs )
 		}
+		_runShutdownCallbacks()
 		if ( !isNull( variables.gracefulHandler ) ) {
 			variables.gracefulHandler.shutdown()
 		}

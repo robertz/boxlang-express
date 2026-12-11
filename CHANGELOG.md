@@ -1,6 +1,11 @@
 # Changelog
 
 **Unreleased**
+- **`app.onShutdown( callback )`** ([docs](docs/health-and-shutdown.md)).
+  Runs at the start of `app.shutdown()` (and so on `SIGTERM`/Ctrl-C),
+  before WebSocket connections are closed, so an app can save state and
+  say goodbye to its clients. Callbacks run in order and are waited for;
+  one that throws is logged and the rest still run.
 - **WebSocket `send()` no longer waits on the client**
   (`models/WebSocketConnection.bx`, [docs](docs/websockets.md)). It used
   to block the caller for up to 5s on a peer that had stopped reading,

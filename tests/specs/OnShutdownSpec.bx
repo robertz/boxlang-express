@@ -1,0 +1,72 @@
+/**
+ * app.onShutdown(): callbacks an app runs at the start of a graceful
+ * shutdown, while its WebSocket connections are still open.
+ */
+class extends="testbox.system.BaseSpec" {
+
+	function newApp( port ) {
+		var app = new "../../models/BoxExpress"()
+		app.get( "/", ( req, res ) => res.send( "ok" ) )
+		return app
+	}
+
+	function run() {
+		describe( "app.onShutdown()", function() {
+
+			it( "runs callbacks in the order registered when shutdown() is called", function() {
+				var app = newApp()
+				var calls = []
+				app.onShutdown( () => calls.append( "a" ) ).onShutdown( () => calls.append( "b" ) )
+				app.listen( port = 4924, options = { block: false } )
+				sleep( 200 )
+				app.shutdown( { timeoutMs: 0 } )
+				expect( calls ).toBe( [ "a", "b" ] )
+				app.shutdown( { timeoutMs: 0 } )
+				expect( calls ).withContext( "not run again by a second shutdown()" ).toBe( [ "a", "b" ] )
+			} )
+
+			it( "runs before WebSocket connections are closed, so a callback can still send", function() {
+				var app = newApp()
+				var holder = { connection: "" }
+				app.ws( "/ws", ( connection ) => {
+					holder.connection = connection
+				} )
+				app.onShutdown( () => holder.connection.send( "bye" ) )
+				app.listen( port = 4925, options = { block: false } )
+				sleep( 200 )
+				var client = new "../helpers/WebSocketTestClient"()
+				client.connect( "localhost", 4925, "/ws" )
+				sleep( 200 )
+				app.shutdown( { timeoutMs: 0 } )
+				expect( client.readTextFrame() ).toBe( "bye" )
+				expect( client.readFrame().opcode ).toBe( 8 )
+				client.close()
+			} )
+
+			it( "still runs the rest when one callback throws", function() {
+				var app = newApp()
+				var calls = []
+				app.onShutdown( () => {
+					throw( type = "Test.Boom", message = "boom" )
+				} )
+				app.onShutdown( () => calls.append( "after" ) )
+				app.listen( port = 4926, options = { block: false } )
+				sleep( 200 )
+				app.shutdown( { timeoutMs: 0 } )
+				expect( calls ).toBe( [ "after" ] )
+			} )
+
+			it( "is not run by close()", function() {
+				var app = newApp()
+				var calls = []
+				app.onShutdown( () => calls.append( "a" ) )
+				app.listen( port = 4927, options = { block: false } )
+				sleep( 200 )
+				app.close()
+				expect( calls ).toBe( [] )
+			} )
+
+		} )
+	}
+
+}

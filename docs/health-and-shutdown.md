@@ -27,6 +27,13 @@ out. A long-lived response such as an SSE stream counts as in flight until
 it ends, so it uses the whole timeout. `app.close()` is still the
 immediate stop.
 
+`app.onShutdown( callback )` registers work to do first: saving state,
+or telling connected WebSocket clients goodbye. Callbacks run at the start
+of `shutdown()`, after `drainDelayMs` and before any connection is closed,
+one after another in the order registered, and `shutdown()` waits for each
+— so keep them bounded. One that throws is logged and the rest still run.
+`app.close()` runs none of them.
+
 `SIGTERM`/Ctrl-C now run this too, with `app.set( "shutdownTimeoutMs", ms )`
 (default `5000`) as the timeout — `0` restores the old immediate stop. In
 Kubernetes:
